@@ -30,7 +30,7 @@ export const INITIAL_WORLD_BIOME: WorldBiomeState = {
       description: 'Abrigo de madeira aquecido por lanterna na clareira oeste.',
       category: 'shelter',
       icon: 'cottage',
-      worldPosition: { x: -6.5, y: 1.2, z: -4.8 },
+      worldPosition: { x: -6.5, y: 3.1, z: -4.8 },
       previewProjection: { topPercent: 26, leftPercent: 22 },
     },
     {
@@ -39,7 +39,7 @@ export const INITIAL_WORLD_BIOME: WorldBiomeState = {
       description: 'Ponte de tábuas artesanais ligando as duas margens do riacho.',
       category: 'bridge',
       icon: 'straighten',
-      worldPosition: { x: 1.2, y: 0.6, z: 0.4 },
+      worldPosition: { x: 0.7, y: 1.45, z: 0.4 },
       previewProjection: { topPercent: 55, leftPercent: 54 },
     },
     {
@@ -48,15 +48,15 @@ export const INITIAL_WORLD_BIOME: WorldBiomeState = {
       description: 'Correnteza rasa com pedras musgosas e brilho dos vagalumes.',
       category: 'water',
       icon: 'water_drop',
-      worldPosition: { x: -0.5, y: 0.1, z: 3.4 },
+      worldPosition: { x: 0.2, y: 0.3, z: 4.1 },
       previewProjection: { topPercent: 72, leftPercent: 44 },
     },
   ],
 };
 
 export const WORLD_3D_ADAPTER_SPEC: World3DAdapterContract = {
-  engine: 'pending-r3f-three',
-  ready: false,
+  engine: 'three-webgl',
+  ready: true,
   supportsOrbitControls: true,
   supportsSnapshotCapture: true,
   mountTargetId: 'coco-world-3d-viewport',

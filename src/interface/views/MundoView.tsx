@@ -1,7 +1,7 @@
 import { MAX_INVENTORY_SLOTS } from '../../personagem/cocoData';
 import { useSimulation } from '../../simulacao/SimulationContext';
 import type { AppTabId } from '../../types/navigation';
-import { ViewportPlaceholder3D } from '../../mundo/ViewportPlaceholder3D';
+import { WorldCanvas3D } from '../../mundo/WorldCanvas3D';
 
 interface MundoViewProps {
   onNavigateTab: (tab: AppTabId) => void;
@@ -12,6 +12,7 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
     state,
     cycleCameraFilter,
     triggerCapturePreview,
+    clearCapturePreview,
     encourageThought,
     selectInventoryItem,
   } = useSimulation();
@@ -25,6 +26,7 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
     isPaused,
     cameraFilter,
     lastCaptureLabel,
+    lastCaptureDataUrl,
     thoughtEncouraged,
     selectedInventoryItemId,
   } = state;
@@ -106,11 +108,11 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
                   />
                   {isPaused
                     ? 'Simulação Pausada'
-                    : 'Base Preparada • Cena 3D na Etapa 2'}
+                    : 'Mundo 3D Low Poly Ativo'}
                 </span>
               </div>
               <p className="font-body-sm text-body-sm text-on-surface-variant">
-                Ciclo Circadiano Orgânico • Motor de Geometria Poligonal Suave
+                Ciclo Circadiano Orgânico • Motor Three.js Cartoon Low Poly
               </p>
             </div>
           </div>
@@ -140,14 +142,43 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
         </header>
 
         {lastCaptureLabel && (
-          <div className="px-4 py-2 rounded-xl bg-primary-fixed/60 text-on-primary-fixed-variant font-label-md text-label-md flex items-center justify-between">
-            <span className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px]">
-                photo_camera
+          <div className="p-3 rounded-2xl bg-primary-fixed/60 text-on-primary-fixed-variant font-label-md text-label-md flex items-center justify-between gap-3 flex-wrap">
+            <div className="flex items-center gap-3">
+              {lastCaptureDataUrl && (
+                <img
+                  src={lastCaptureDataUrl}
+                  alt="Captura 3D do Bosque dos Vagalumes"
+                  className="w-20 h-12 rounded-xl object-cover shadow-sm border border-primary/20"
+                />
+              )}
+              <span className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-[18px]">
+                  photo_camera
+                </span>
+                {lastCaptureLabel}
               </span>
-              {lastCaptureLabel} — captura real de canvas WebGL será conectada
-              na Etapa 2.
-            </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {lastCaptureDataUrl && (
+                <a
+                  href={lastCaptureDataUrl}
+                  download={`coco-bosque-dia-${world.dayNumber}.png`}
+                  className="px-3 py-1.5 rounded-xl bg-primary text-on-primary font-label-sm text-label-sm shadow-sm hover:opacity-90 transition-opacity"
+                >
+                  Baixar PNG
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={clearCapturePreview}
+                aria-label="Fechar prévia da captura"
+                className="p-1.5 rounded-lg hover:bg-primary/10 cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  close
+                </span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -155,7 +186,7 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-space-lg items-start">
           {/* COLUNA PRINCIPAL (VIEWPORT + MICROCLIMA + PENSAMENTO ATIVO) */}
           <div className="lg:col-span-8 flex flex-col gap-4 lg:gap-space-lg">
-            <ViewportPlaceholder3D />
+            <WorldCanvas3D />
 
             {/* BALÃO DE PENSAMENTO ATIVO DE COCO */}
             <div className="p-4 lg:p-space-lg rounded-2xl lg:rounded-3xl bg-secondary-container/40 flex flex-col md:flex-row items-start md:items-center justify-between gap-space-md shadow-sm">

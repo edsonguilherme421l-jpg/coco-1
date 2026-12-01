@@ -67,7 +67,7 @@ export interface WorldBiomeState {
  * Permite acoplar o Canvas 3D sem alterar o layout ou o HUD da aplicação.
  */
 export interface World3DAdapterContract {
-  engine: 'pending-r3f-three';
+  engine: 'three-webgl' | 'pending-r3f-three';
   ready: boolean;
   supportsOrbitControls: boolean;
   supportsSnapshotCapture: boolean;

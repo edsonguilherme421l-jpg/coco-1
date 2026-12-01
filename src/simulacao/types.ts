@@ -26,6 +26,7 @@ export interface SimulationState {
   selectedPoiId: string | null;
   selectedInventoryItemId: string | null;
   lastCaptureLabel: string | null;
+  lastCaptureDataUrl: string | null;
   thoughtEncouraged: boolean;
   world: WorldBiomeState;
   explorer: ExplorerProfile;
@@ -48,4 +49,5 @@ export interface SimulationContextValue {
   selectInventoryItem: (itemId: string | null) => void;
   encourageThought: () => void;
   triggerCapturePreview: () => void;
+  clearCapturePreview: () => void;
 }

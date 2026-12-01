@@ -14,6 +14,7 @@ import {
   INITIAL_THOUGHT_BUBBLE,
 } from '../personagem/cocoData';
 import { InMemoryGraphRepository } from '../memoria/memoryRepository';
+import { captureWorldSnapshot } from '../servicos/worldRuntimeBridge';
 import type { SimulationContextValue, SimulationState } from './types';
 
 const SimulationContext = createContext<SimulationContextValue | null>(null);
@@ -38,6 +39,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     selectedPoiId: null,
     selectedInventoryItemId: null,
     lastCaptureLabel: null,
+    lastCaptureDataUrl: null,
     thoughtEncouraged: false,
     world: INITIAL_WORLD_BIOME,
     explorer: INITIAL_COCO_PROFILE,
@@ -130,9 +132,21 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const triggerCapturePreview = useCallback(() => {
+    const dataUrl = captureWorldSnapshot();
     setState((prev) => ({
       ...prev,
-      lastCaptureLabel: `Prévia estrutural registrada (${prev.world.clockTime})`,
+      lastCaptureDataUrl: dataUrl,
+      lastCaptureLabel: dataUrl
+        ? `Momento 3D capturado (${prev.world.clockTime})`
+        : `Captura indisponível no momento (${prev.world.clockTime})`,
+    }));
+  }, []);
+
+  const clearCapturePreview = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      lastCaptureLabel: null,
+      lastCaptureDataUrl: null,
     }));
   }, []);
 
@@ -159,6 +173,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectInventoryItem,
       encourageThought,
       triggerCapturePreview,
+      clearCapturePreview,
     }),
     [
       state,
@@ -174,6 +189,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectInventoryItem,
       encourageThought,
       triggerCapturePreview,
+      clearCapturePreview,
     ],
   );
 
