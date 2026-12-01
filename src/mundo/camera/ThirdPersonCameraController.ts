@@ -22,15 +22,15 @@ export class ThirdPersonCameraController {
   private currentTarget = new THREE.Vector3();
   private desiredTarget = new THREE.Vector3();
 
-  // Ângulos esféricos para visão em 3ª pessoa (atrás e acima)
-  private currentAzimuth = -2.35;
-  private desiredAzimuth = -2.35;
+  // Ângulos esféricos para visão em 3ª pessoa (acima e atrás do Coco)
+  private currentAzimuth = -2.42;
+  private desiredAzimuth = -2.42;
 
-  private currentPolar = 0.96;
-  private desiredPolar = 0.96;
+  private currentPolar = 0.62;
+  private desiredPolar = 0.62;
 
-  private currentDistance = 11.5;
-  private desiredDistance = 11.5;
+  private currentDistance = 7.4;
+  private desiredDistance = 7.4;
 
   private isDragging = false;
   private dragButton = 0;
@@ -59,26 +59,26 @@ export class ThirdPersonCameraController {
     this.mode = mode;
     if (mode === 'follow' && cocoFocus) {
       this.desiredTarget.copy(cocoFocus);
-      // Enquadramento clássico em 3ª pessoa atrás e acima do Coco
-      this.desiredAzimuth = -2.35;
-      this.desiredPolar = 0.96;
+      // Enquadramento em 3ª pessoa bem acima e atrás do Coco
+      this.desiredAzimuth = -2.42;
+      this.desiredPolar = 0.62;
     } else if (mode === 'overview') {
       this.desiredTarget.set(-0.8, getTerrainHeight(-0.8, -0.5) + 0.8, -0.5);
       this.desiredAzimuth = -2.2;
-      this.desiredPolar = 0.88;
-      this.desiredDistance = 16.5;
+      this.desiredPolar = 0.78;
+      this.desiredDistance = 15.5;
     }
   }
 
   public setZoomPreset(zoom: CameraZoom): void {
-    if (zoom === 160) this.desiredDistance = 6.2;
-    else if (zoom === 130) this.desiredDistance = 8.8;
-    else this.desiredDistance = 11.8;
+    if (zoom === 160) this.desiredDistance = 4.2;
+    else if (zoom === 130) this.desiredDistance = 5.6;
+    else this.desiredDistance = 7.4;
   }
 
-  public focusOnPoint(point: THREE.Vector3, distance = 9.2): void {
+  public focusOnPoint(point: THREE.Vector3, distance = 8.4): void {
     this.desiredTarget.copy(point);
-    this.desiredDistance = THREE.MathUtils.clamp(distance, 5.2, 22);
+    this.desiredDistance = THREE.MathUtils.clamp(distance, 3.6, 20);
   }
 
   public wasDragGesture(): boolean {
@@ -229,8 +229,8 @@ export class ThirdPersonCameraController {
     this.desiredAzimuth -= dx * 0.0065;
     this.desiredPolar = THREE.MathUtils.clamp(
       this.desiredPolar - dy * 0.0055,
-      0.32,
-      1.32,
+      0.18,
+      1.18,
     );
   };
 
@@ -242,8 +242,8 @@ export class ThirdPersonCameraController {
     e.preventDefault();
     this.desiredDistance = THREE.MathUtils.clamp(
       this.desiredDistance + e.deltaY * 0.01,
-      4.8,
-      22,
+      3.4,
+      20,
     );
   };
 

@@ -67,6 +67,58 @@ export function normalizeGlbModel(
   return pivot;
 }
 
+export interface InstancedGlbPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material | THREE.Material[];
+}
+
+function tuneFoliageMaterial(mat: THREE.Material): void {
+  const stdMat = mat as THREE.MeshStandardMaterial;
+  if (stdMat.transparent && stdMat.map) {
+    stdMat.transparent = false;
+    stdMat.alphaTest = 0.42;
+    stdMat.depthWrite = true;
+    stdMat.side = THREE.DoubleSide;
+    stdMat.needsUpdate = true;
+  }
+}
+
+/**
+ * Extrai geometrias já normalizadas (com escala/pivô aplicados aos vértices)
+ * e ajusta materiais de folhagem com alpha-cutout para uso seguro em InstancedMesh.
+ */
+export function extractInstancedParts(
+  scene: THREE.Group,
+  options: NormalizeGlbOptions,
+): InstancedGlbPart[] {
+  const pivot = normalizeGlbModel(scene, options);
+  pivot.updateMatrixWorld(true);
+
+  const parts: InstancedGlbPart[] = [];
+  pivot.traverse((child) => {
+    if ((child as THREE.Mesh).isMesh) {
+      const mesh = child as THREE.Mesh;
+      const bakedGeo = mesh.geometry.clone();
+      bakedGeo.applyMatrix4(mesh.matrixWorld);
+      bakedGeo.computeBoundingBox();
+      bakedGeo.computeBoundingSphere();
+
+      if (Array.isArray(mesh.material)) {
+        mesh.material.forEach(tuneFoliageMaterial);
+      } else if (mesh.material) {
+        tuneFoliageMaterial(mesh.material);
+      }
+
+      parts.push({
+        geometry: bakedGeo,
+        material: mesh.material,
+      });
+    }
+  });
+
+  return parts;
+}
+
 function disposeMaterialAndTextures(mat: THREE.Material): void {
   const stdMat = mat as THREE.MeshStandardMaterial;
   const texProps: Array<keyof THREE.MeshStandardMaterial> = [

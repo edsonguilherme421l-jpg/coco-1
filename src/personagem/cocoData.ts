@@ -12,6 +12,8 @@ export const INITIAL_COCO_PROFILE: ExplorerProfile = {
   level: 3,
   roleTitle: 'Nv. 3 Explorador Silvestre',
   avatarUrl: '/assets/coco-avatar.png',
+  behaviorState: 'observing',
+  behaviorLabel: 'Observando',
   currentAction: 'Observando os vagalumes nas pedras',
   bioQuote:
     'Fascinado pelas pedras úmidas do riacho e o brilho dos vagalumes poligonais.',

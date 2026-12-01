@@ -1,0 +1,693 @@
+import {
+  COCO_BODY_RADIUS,
+  WorldNavigationMap,
+  getWalkableSurfaceY,
+  isOnBridgeCorridor,
+} from '../../mundo/navigation/worldNavigation';
+import { getRiverCenterX, getRiverHalfWidth } from '../../mundo/terrain/terrainMath';
+import {
+  getBehaviorStateLabel,
+  type CognitiveAdvisorPort,
+  type TelemetryPersistencePort,
+} from '../../servicos/aiMemoryHooks';
+import type {
+  CocoAutonomyEvent,
+  CocoAutonomySnapshot,
+  CocoBehaviorState,
+  CocoPoseMode,
+  WorldInterestTarget,
+  WorldPoint2D,
+} from './types';
+
+function clamp(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, v));
+}
+
+function normalizeAngle(rad: number): number {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  const diff = normalizeAngle(target - current);
+  const factor = 1 - Math.exp(-lambda * dt);
+  return normalizeAngle(current + diff * factor);
+}
+
+function createSeededRng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (1664525 * s + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export interface CocoAutonomyEngineOptions {
+  navigationMap: WorldNavigationMap;
+  cognitiveAdvisor?: CognitiveAdvisorPort;
+  telemetryPersistence?: TelemetryPersistencePort;
+  initialPosition?: { x: number; z: number; headingRad?: number };
+  initialVitals?: {
+    curiosityPercent: number;
+    energyPercent: number;
+    attentionPercent: number;
+  };
+  onMilestoneEvent?: (
+    event: CocoAutonomyEvent,
+    resolvedThought: string | null,
+  ) => void;
+  seed?: number;
+}
+
+export class CocoAutonomyEngine {
+  private readonly navMap: WorldNavigationMap;
+  private readonly cognitiveAdvisor?: CognitiveAdvisorPort;
+  private readonly telemetryPersistence?: TelemetryPersistencePort;
+  private readonly onMilestoneEvent?: (
+    event: CocoAutonomyEvent,
+    resolvedThought: string | null,
+  ) => void;
+  private readonly rng: () => number;
+
+  private x: number;
+  private y: number;
+  private z: number;
+  private headingRad: number;
+  private lookYawOffset = 0;
+
+  private behaviorState: CocoBehaviorState = 'observing';
+  private stateTimer = 0;
+  private stateDuration = 2.6;
+  private cyclesSinceRest = 0;
+
+  private speedNormalized = 0;
+  private currentRoute: WorldPoint2D[] = [];
+  private routeIndex = 0;
+  private currentTarget: WorldInterestTarget | null = null;
+  private lookAtWorldPoint: WorldPoint2D | null = null;
+  private zoneLabel = 'Clareira dos Cogumelos Dourados';
+  private currentActionText = 'Observando os vagalumes na margem do riacho';
+
+  private curiosityPercent: number;
+  private energyPercent: number;
+  private attentionPercent: number;
+
+  // Memória curta espacial para evitar repetições e andar em círculos
+  private readonly recentTargets: string[] = [];
+  private readonly recentRandomPoints: WorldPoint2D[] = [];
+
+  // Controle de desvio tangencial consistente e detecção de travamento/círculos
+  private avoidSign: 1 | -1 = 1;
+  private avoidSignLockTimer = 0;
+  private progressCheckTimer = 0;
+  private progressCheckOrigin: WorldPoint2D;
+  private cumulativeTurnRad = 0;
+  private waypointElapsed = 0;
+  private midWalkPauseTimer = 0;
+  private nextMidWalkPauseAt = 10.5;
+  private resumingPreviousDestination = false;
+  private isLeavingInitialRock = true;
+
+  constructor(options: CocoAutonomyEngineOptions) {
+    this.navMap = options.navigationMap;
+    this.cognitiveAdvisor = options.cognitiveAdvisor;
+    this.telemetryPersistence = options.telemetryPersistence;
+    this.onMilestoneEvent = options.onMilestoneEvent;
+    this.rng = createSeededRng(options.seed ?? 20261202);
+
+    this.x = options.initialPosition?.x ?? -2.4;
+    this.z = options.initialPosition?.z ?? 2.1;
+    this.y = getWalkableSurfaceY(this.x, this.z);
+    this.headingRad = options.initialPosition?.headingRad ?? 0.78;
+
+    this.curiosityPercent = options.initialVitals?.curiosityPercent ?? 92;
+    this.energyPercent = options.initialVitals?.energyPercent ?? 76;
+    this.attentionPercent = options.initialVitals?.attentionPercent ?? 92;
+
+    this.progressCheckOrigin = { x: this.x, z: this.z };
+  }
+
+  public getSnapshot(): CocoAutonomySnapshot {
+    const poseMode: CocoPoseMode =
+      this.behaviorState === 'resting'
+        ? 'rest'
+        : this.behaviorState === 'observing'
+          ? 'observe'
+          : 'walk';
+
+    return {
+      x: this.x,
+      y: this.y,
+      z: this.z,
+      headingRad: this.headingRad,
+      lookYawOffset: this.lookYawOffset,
+      behaviorState: this.behaviorState,
+      behaviorLabel: getBehaviorStateLabel(this.behaviorState),
+      poseMode,
+      speedNormalized: this.speedNormalized,
+      currentTargetId: this.currentTarget?.id ?? null,
+      currentTargetLabel: this.currentTarget?.label ?? null,
+      currentActionText: this.currentActionText,
+      zoneLabel: this.zoneLabel,
+      vitals: {
+        curiosityPercent: Math.round(this.curiosityPercent),
+        energyPercent: Math.round(this.energyPercent),
+        attentionPercent: Math.round(this.attentionPercent),
+      },
+      isCrossingBridge: isOnBridgeCorridor(this.x, this.z, 0.85),
+    };
+  }
+
+  public step(deltaSeconds: number): CocoAutonomySnapshot {
+    const dt = clamp(deltaSeconds, 0, 0.08);
+    if (dt <= 0) {
+      return this.getSnapshot();
+    }
+
+    this.stateTimer += dt;
+    if (this.avoidSignLockTimer > 0) {
+      this.avoidSignLockTimer = Math.max(0, this.avoidSignLockTimer - dt);
+    }
+
+    // Atualizar se o Coco já desceu da rocha inicial
+    if (this.isLeavingInitialRock && Math.hypot(this.x + 2.4, this.z - 2.1) > 1.35) {
+      this.isLeavingInitialRock = false;
+    }
+
+    switch (this.behaviorState) {
+      case 'observing':
+        this.stepObserving(dt);
+        break;
+      case 'resting':
+        this.stepResting(dt);
+        break;
+      case 'exploring':
+      case 'approaching_interest':
+        this.stepWalking(dt);
+        break;
+    }
+
+    // Atualizar altura suave no terreno, rocha inicial ou ponte
+    const targetGroundY = getWalkableSurfaceY(this.x, this.z);
+    const yFactor = 1 - Math.exp(-14 * dt);
+    this.y += (targetGroundY - this.y) * yFactor;
+
+    return this.getSnapshot();
+  }
+
+  private stepObserving(dt: number): void {
+    this.speedNormalized = Math.max(0, this.speedNormalized - dt * 4);
+    this.energyPercent = clamp(this.energyPercent + dt * 0.45, 18, 100);
+    this.curiosityPercent = clamp(
+      this.curiosityPercent + dt * (this.currentTarget ? 0.85 : 0.35),
+      25,
+      100,
+    );
+    this.attentionPercent = clamp(
+      this.curiosityPercent * 0.7 + this.energyPercent * 0.3,
+      25,
+      100,
+    );
+
+    if (this.lookAtWorldPoint) {
+      const targetHeading = Math.atan2(
+        this.lookAtWorldPoint.x - this.x,
+        this.lookAtWorldPoint.z - this.z,
+      );
+      this.headingRad = dampAngle(this.headingRad, targetHeading, 4.5, dt);
+      this.lookYawOffset = Math.sin(this.stateTimer * 1.15) * 0.22;
+    } else {
+      this.lookYawOffset = Math.sin(this.stateTimer * 1.05) * 0.38;
+    }
+
+    if (this.stateTimer >= this.stateDuration) {
+      this.chooseNextActivity();
+    }
+  }
+
+  private stepResting(dt: number): void {
+    this.speedNormalized = Math.max(0, this.speedNormalized - dt * 5);
+    this.energyPercent = clamp(this.energyPercent + dt * 6.8, 18, 100);
+    this.curiosityPercent = clamp(this.curiosityPercent + dt * 0.15, 25, 100);
+    this.attentionPercent = clamp(
+      this.curiosityPercent * 0.65 + this.energyPercent * 0.35,
+      25,
+      100,
+    );
+    this.lookYawOffset = Math.sin(this.stateTimer * 0.55) * 0.12;
+
+    if (this.stateTimer >= this.stateDuration && this.energyPercent >= 62) {
+      this.cyclesSinceRest = 0;
+      this.pickNewDestination();
+    }
+  }
+
+  private stepWalking(dt: number): void {
+    const activeWaypoint = this.currentRoute[this.routeIndex];
+    if (!activeWaypoint) {
+      this.enterObservingState(false);
+      return;
+    }
+
+    // Consumo suave de energia ao caminhar
+    this.energyPercent = clamp(this.energyPercent - dt * 1.45, 16, 100);
+    if (this.behaviorState === 'approaching_interest') {
+      this.curiosityPercent = clamp(this.curiosityPercent + dt * 0.35, 25, 100);
+    }
+    this.attentionPercent = clamp(
+      this.curiosityPercent * 0.68 + this.energyPercent * 0.32,
+      25,
+      100,
+    );
+
+    const dxToWp = activeWaypoint.x - this.x;
+    const dzToWp = activeWaypoint.z - this.z;
+    const distToWp = Math.hypot(dxToWp, dzToWp);
+
+    const isFinalWaypoint = this.routeIndex === this.currentRoute.length - 1;
+    const arrivalRadius = isFinalWaypoint
+      ? this.currentTarget?.arrivalRadius ?? 0.62
+      : 0.72;
+
+    if (distToWp <= arrivalRadius) {
+      if (!isFinalWaypoint) {
+        this.routeIndex++;
+        this.resetAntiStuckCounters();
+        return;
+      }
+
+      // Chegou ao destino final!
+      const arrivedAtInterest = this.currentTarget !== null;
+      this.enterObservingState(arrivedAtInterest);
+      return;
+    }
+
+    // Parada ocasional no meio de caminhadas longas para observar a floresta
+    if (
+      this.behaviorState === 'exploring' &&
+      !isOnBridgeCorridor(this.x, this.z, 1.2) &&
+      distToWp > 3.0
+    ) {
+      this.midWalkPauseTimer += dt;
+      if (this.midWalkPauseTimer >= this.nextMidWalkPauseAt) {
+        this.midWalkPauseTimer = 0;
+        this.nextMidWalkPauseAt = 9.0 + this.rng() * 6.0;
+        this.resumingPreviousDestination = true;
+        this.enterObservingState(false, 2.3 + this.rng() * 1.5, true);
+        return;
+      }
+    }
+
+    // Direção desejada + desvio de obstáculos
+    const goalDirX = dxToWp / distToWp;
+    const goalDirZ = dzToWp / distToWp;
+
+    const isBridgeSegment =
+      isOnBridgeCorridor(this.x, this.z, 0.92) ||
+      isOnBridgeCorridor(activeWaypoint.x, activeWaypoint.z, 0.92);
+
+    const steer = this.computeSteeringDirection(
+      goalDirX,
+      goalDirZ,
+      isBridgeSegment,
+    );
+
+    const baseSpeed =
+      this.behaviorState === 'approaching_interest' ? 1.82 : 1.62;
+    const moveSpeed = isBridgeSegment ? 1.72 : baseSpeed;
+
+    const nextX = this.x + steer.x * moveSpeed * dt;
+    const nextZ = this.z + steer.z * moveSpeed * dt;
+
+    const resolved = this.navMap.resolvePosition(
+      { x: nextX, z: nextZ },
+      COCO_BODY_RADIUS,
+      this.isLeavingInitialRock,
+      isBridgeSegment,
+    );
+
+    const movedDx = resolved.x - this.x;
+    const movedDz = resolved.z - this.z;
+    this.x = resolved.x;
+    this.z = resolved.z;
+
+    const actualStepSpeed = Math.hypot(movedDx, movedDz) / dt;
+    this.speedNormalized = clamp(actualStepSpeed / moveSpeed, 0.15, 1);
+
+    const desiredHeading = Math.atan2(steer.x, steer.z);
+    const prevHeading = this.headingRad;
+    this.headingRad = dampAngle(this.headingRad, desiredHeading, 8.5, dt);
+    this.cumulativeTurnRad += normalizeAngle(this.headingRad - prevHeading);
+    this.lookYawOffset = Math.sin(this.stateTimer * 1.9) * 0.08;
+
+    // Verificação anti-círculos e anti-travamento
+    this.waypointElapsed += dt;
+    this.progressCheckTimer += dt;
+
+    const circlingDetected =
+      Math.abs(this.cumulativeTurnRad) > Math.PI * 2.5 &&
+      this.waypointElapsed > 5.0;
+    const timedOut = this.waypointElapsed > 18.5;
+
+    let stuckDetected = false;
+    if (this.progressCheckTimer >= 2.3) {
+      const netDisp = Math.hypot(
+        this.x - this.progressCheckOrigin.x,
+        this.z - this.progressCheckOrigin.z,
+      );
+      if (netDisp < 0.44) {
+        stuckDetected = true;
+      }
+      this.progressCheckTimer = 0;
+      this.progressCheckOrigin = { x: this.x, z: this.z };
+    }
+
+    if (circlingDetected || stuckDetected || timedOut) {
+      // Evita repetir o ponto bloqueado e escolhe nova direção sem ficar girando
+      this.recordRecentRandomPoint({ x: activeWaypoint.x, z: activeWaypoint.z });
+      this.currentRoute = [];
+      this.routeIndex = 0;
+      this.currentTarget = null;
+      this.resumingPreviousDestination = false;
+      this.emitEvent('obstacle_rerouted');
+      this.enterObservingState(false, 1.5 + this.rng() * 0.9);
+    }
+  }
+
+  private computeSteeringDirection(
+    goalDirX: number,
+    goalDirZ: number,
+    isBridgeSegment: boolean,
+  ): { x: number; z: number } {
+    // Sobre o tabuleiro elevado da ponte, segue alinhado ao eixo da travessia
+    if (isBridgeSegment && isOnBridgeCorridor(this.x, this.z, 0.92)) {
+      return { x: goalDirX, z: goalDirZ };
+    }
+
+    let steerX = goalDirX;
+    let steerZ = goalDirZ;
+
+    // 1. Repulsão suave + tangencial para obstáculos circulares (árvores, arbustos, pedras, robô, quadro)
+    let strongestObsStrength = 0;
+    let chosenTangentX = 0;
+    let chosenTangentZ = 0;
+
+    const obstacles = this.navMap.circleObstacles;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i];
+      if (this.isLeavingInitialRock && obs.id === 'rocha-coco-riacho') continue;
+
+      const dx = this.x - obs.x;
+      const dz = this.z - obs.z;
+      const dist = Math.hypot(dx, dz);
+      const safeDist = obs.radius + COCO_BODY_RADIUS + 0.48;
+
+      if (dist < safeDist && dist > 0.001) {
+        const proximity = (safeDist - dist) / safeDist;
+        const nx = dx / dist;
+        const nz = dz / dist;
+
+        // Só reage fortemente se o obstáculo estiver à frente ou próximo da lateral
+        const forwardDot = -(nx * goalDirX + nz * goalDirZ);
+        if (forwardDot > -0.25) {
+          steerX += nx * proximity * 1.15;
+          steerZ += nz * proximity * 1.15;
+        }
+
+        if (forwardDot > 0.05 && proximity > strongestObsStrength) {
+          strongestObsStrength = proximity;
+          if (this.avoidSignLockTimer <= 0) {
+            const cross = goalDirX * nz - goalDirZ * nx;
+            this.avoidSign = cross >= 0 ? 1 : -1;
+            this.avoidSignLockTimer = 1.1;
+          }
+          chosenTangentX = -nz * this.avoidSign;
+          chosenTangentZ = nx * this.avoidSign;
+        }
+      }
+    }
+
+    // 2. Repulsão suave da cabana (box collider)
+    for (let i = 0; i < this.navMap.boxObstacles.length; i++) {
+      const box = this.navMap.boxObstacles[i];
+      const pad = COCO_BODY_RADIUS + 0.72;
+      const closestX = clamp(this.x, box.minX, box.maxX);
+      const closestZ = clamp(this.z, box.minZ, box.maxZ);
+      const dx = this.x - closestX;
+      const dz = this.z - closestZ;
+      const dist = Math.hypot(dx, dz);
+
+      if (dist < pad && dist > 0.001) {
+        const proximity = (pad - dist) / pad;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const forwardDot = -(nx * goalDirX + nz * goalDirZ);
+        if (forwardDot > -0.25) {
+          steerX += nx * proximity * 1.6;
+          steerZ += nz * proximity * 1.6;
+        }
+
+        if (forwardDot > 0.05 && proximity > strongestObsStrength) {
+          strongestObsStrength = proximity;
+          if (this.avoidSignLockTimer <= 0) {
+            const cross = goalDirX * nz - goalDirZ * nx;
+            this.avoidSign = cross >= 0 ? 1 : -1;
+            this.avoidSignLockTimer = 1.25;
+          }
+          chosenTangentX = -nz * this.avoidSign;
+          chosenTangentZ = nx * this.avoidSign;
+        }
+      }
+    }
+
+    if (strongestObsStrength > 0) {
+      const tangentWeight = 1.35 * strongestObsStrength + 0.4;
+      steerX += chosenTangentX * tangentWeight;
+      steerZ += chosenTangentZ * tangentWeight;
+    }
+
+    // 3. Evitar aproximação desnecessária da água fora da travessia pela ponte
+    if (!isBridgeSegment && !isOnBridgeCorridor(this.x, this.z, 0.92)) {
+      const riverCenter = getRiverCenterX(this.z);
+      const hw = getRiverHalfWidth(this.z);
+      const riverDist = Math.abs(this.x - riverCenter);
+      const bankBuffer = hw + COCO_BODY_RADIUS + 0.75;
+      if (riverDist < bankBuffer) {
+        const pushStrength = ((bankBuffer - riverDist) / bankBuffer) * 1.65;
+        const sideSign = this.x >= riverCenter ? 1 : -1;
+        steerX += sideSign * pushStrength;
+      }
+    }
+
+    const len = Math.hypot(steerX, steerZ);
+    if (len > 0.0001) {
+      return { x: steerX / len, z: steerZ / len };
+    }
+    return { x: goalDirX, z: goalDirZ };
+  }
+
+  private chooseNextActivity(): void {
+    // Se interrompeu uma caminhada apenas para dar uma olhadinha, retoma o trajeto
+    if (
+      this.resumingPreviousDestination &&
+      this.currentRoute.length > 0 &&
+      this.routeIndex < this.currentRoute.length
+    ) {
+      this.resumingPreviousDestination = false;
+      this.behaviorState = 'exploring';
+      this.stateTimer = 0;
+      this.currentActionText = 'Retomando caminhada pela trilha do bosque';
+      this.lookAtWorldPoint = null;
+      this.resetAntiStuckCounters();
+      this.emitEvent('state_changed');
+      return;
+    }
+
+    this.resumingPreviousDestination = false;
+
+    // Alternar para descanso quando energia baixa ou após ciclos de exploração
+    const shouldRest =
+      this.energyPercent <= 34 ||
+      (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 && this.rng() < 0.72);
+
+    if (shouldRest) {
+      this.enterRestingState();
+      return;
+    }
+
+    this.pickNewDestination();
+  }
+
+  private enterRestingState(): void {
+    this.behaviorState = 'resting';
+    this.stateTimer = 0;
+    this.stateDuration = 5.5 + this.rng() * 3.0;
+    this.speedNormalized = 0;
+    this.currentTarget = null;
+    this.currentRoute = [];
+    this.lookAtWorldPoint = null;
+    this.currentActionText = 'Descansando em um cantinho tranquilo da clareira';
+    this.emitEvent('resting_started');
+  }
+
+  private enterObservingState(
+    arrivedAtInterest: boolean,
+    customDuration?: number,
+    preserveRoute = false,
+  ): void {
+    this.behaviorState = 'observing';
+    this.stateTimer = 0;
+    this.speedNormalized = 0;
+    this.stateDuration =
+      customDuration ?? (arrivedAtInterest ? 4.2 + this.rng() * 2.3 : 3.0 + this.rng() * 2.0);
+
+    if (arrivedAtInterest && this.currentTarget) {
+      this.zoneLabel = this.currentTarget.zoneLabel;
+      this.currentActionText = this.currentTarget.observeActionText;
+      this.lookAtWorldPoint = this.currentTarget.lookAtPoint;
+      this.curiosityPercent = clamp(this.curiosityPercent + 2.5, 25, 100);
+      this.emitEvent('arrived_at_interest', this.currentTarget.thoughtHint);
+    } else {
+      if (!preserveRoute) {
+        this.currentTarget = null;
+        this.currentRoute = [];
+      }
+      this.lookAtWorldPoint = null;
+      this.currentActionText = 'Parando para observar os sons e luzes do bosque';
+      this.emitEvent('state_changed');
+    }
+  }
+
+  private pickNewDestination(): void {
+    this.cyclesSinceRest++;
+    this.resumingPreviousDestination = false;
+    this.lookAtWorldPoint = null;
+
+    // ~55% chance de visitar um objeto/marco interessante; ~45% ponto aleatório válido
+    const pickInterest =
+      this.navMap.interestTargets.length > 0 && this.rng() < 0.56;
+
+    if (pickInterest) {
+      const target = this.pickInterestTarget();
+      if (target) {
+        this.currentTarget = target;
+        this.currentRoute = this.navMap.buildRoute(
+          { x: this.x, z: this.z },
+          target.standPoint,
+        );
+        this.routeIndex = 0;
+        this.behaviorState = 'approaching_interest';
+        this.stateTimer = 0;
+        this.currentActionText = target.approachActionText;
+        this.resetAntiStuckCounters();
+        this.emitEvent('state_changed');
+        return;
+      }
+    }
+
+    const randomGoal = this.navMap.sampleRandomWalkablePoint(
+      { x: this.x, z: this.z },
+      this.recentRandomPoints,
+      this.rng,
+    );
+    this.recordRecentRandomPoint(randomGoal);
+    this.currentTarget = null;
+    this.currentRoute = this.navMap.buildRoute(
+      { x: this.x, z: this.z },
+      randomGoal,
+    );
+    this.routeIndex = 0;
+    this.behaviorState = 'exploring';
+    this.stateTimer = 0;
+    this.zoneLabel =
+      randomGoal.x > getRiverCenterX(randomGoal.z)
+        ? 'Setor Leste • Floresta de Pinheiros'
+        : 'Setor Oeste • Clareira da Cabana';
+    this.currentActionText = 'Explorando livremente as trilhas do bosque';
+    this.resetAntiStuckCounters();
+    this.emitEvent('state_changed');
+  }
+
+  private pickInterestTarget(): WorldInterestTarget | null {
+    const candidates = this.navMap.interestTargets.filter(
+      (t) =>
+        !this.recentTargets.includes(t.id) &&
+        Math.hypot(t.standPoint.x - this.x, t.standPoint.z - this.z) > 1.4,
+    );
+
+    const pool =
+      candidates.length > 0
+        ? candidates
+        : this.navMap.interestTargets.filter(
+            (t) =>
+              Math.hypot(t.standPoint.x - this.x, t.standPoint.z - this.z) > 1.2,
+          );
+
+    if (pool.length === 0) return null;
+
+    let totalWeight = 0;
+    for (const item of pool) totalWeight += item.weight;
+    let roll = this.rng() * totalWeight;
+    let chosen = pool[pool.length - 1];
+    for (const item of pool) {
+      roll -= item.weight;
+      if (roll <= 0) {
+        chosen = item;
+        break;
+      }
+    }
+
+    this.recentTargets.unshift(chosen.id);
+    if (this.recentTargets.length > 3) {
+      this.recentTargets.length = 3;
+    }
+
+    return chosen;
+  }
+
+  private recordRecentRandomPoint(point: WorldPoint2D): void {
+    this.recentRandomPoints.unshift(point);
+    if (this.recentRandomPoints.length > 6) {
+      this.recentRandomPoints.length = 6;
+    }
+  }
+
+  private resetAntiStuckCounters(): void {
+    this.progressCheckTimer = 0;
+    this.progressCheckOrigin = { x: this.x, z: this.z };
+    this.cumulativeTurnRad = 0;
+    this.waypointElapsed = 0;
+    this.midWalkPauseTimer = 0;
+    this.avoidSignLockTimer = 0;
+  }
+
+  private emitEvent(
+    type: CocoAutonomyEvent['type'],
+    defaultThoughtQuote?: string,
+  ): void {
+    const event: CocoAutonomyEvent = {
+      type,
+      timestampMs: Date.now(),
+      behaviorState: this.behaviorState,
+      targetId: this.currentTarget?.id ?? null,
+      targetLabel: this.currentTarget?.label ?? null,
+      zoneLabel: this.zoneLabel,
+      position: { x: this.x, y: this.y, z: this.z },
+      vitals: {
+        curiosityPercent: Math.round(this.curiosityPercent),
+        energyPercent: Math.round(this.energyPercent),
+        attentionPercent: Math.round(this.attentionPercent),
+      },
+      defaultThoughtQuote,
+    };
+
+    this.telemetryPersistence?.recordMilestone(event);
+    const resolvedThought =
+      this.cognitiveAdvisor?.resolveThoughtForEvent(event) ??
+      defaultThoughtQuote ??
+      null;
+    this.onMilestoneEvent?.(event, resolvedThought);
+  }
+}

@@ -102,7 +102,7 @@ export function buildTerrainAndRiver(
       iz / riverLengthSegs,
     );
     const cx = getRiverCenterX(z);
-    const hw = getRiverHalfWidth(z) + 0.55;
+    const hw = getRiverHalfWidth(z) + 1.05;
 
     for (let ix = 0; ix <= riverWidthSegs; ix++) {
       const u = ix / riverWidthSegs;
@@ -137,11 +137,11 @@ export function buildTerrainAndRiver(
   riverMesh.name = 'RiachoPoligonal';
   group.add(riverMesh);
 
-  // 3. Pedras de travessia e rocha principal do Coco na margem do riacho
+  // 3. Pedras de travessia ancoradas no leito e rocha principal do Coco na margem do riacho
   const steppingStones: Array<{ x: number; z: number; scale: [number, number, number] }> = [
-    { x: getRiverCenterX(3.8) - 0.55, z: 3.8, scale: [0.55, 0.25, 0.48] },
-    { x: getRiverCenterX(4.4) + 0.45, z: 4.4, scale: [0.48, 0.22, 0.45] },
-    { x: getRiverCenterX(-6.8) - 0.35, z: -6.8, scale: [0.62, 0.28, 0.52] },
+    { x: getRiverCenterX(3.8) - 0.55, z: 3.8, scale: [0.62, 0.58, 0.52] },
+    { x: getRiverCenterX(4.4) + 0.45, z: 4.4, scale: [0.54, 0.54, 0.48] },
+    { x: getRiverCenterX(-6.8) - 0.35, z: -6.8, scale: [0.68, 0.6, 0.56] },
   ];
 
   const stoneGeo = new THREE.DodecahedronGeometry(1, 0);
@@ -149,9 +149,9 @@ export function buildTerrainAndRiver(
 
   steppingStones.forEach((item, index) => {
     const stone = new THREE.Mesh(stoneGeo, materials.stone);
-    stone.position.set(item.x, WATER_LEVEL + 0.02, item.z);
+    stone.position.set(item.x, WATER_LEVEL - 0.34, item.z);
     stone.scale.set(...item.scale);
-    stone.rotation.set(0.2 * index, 0.9 * index, 0.1);
+    stone.rotation.set(0.15 * index, 0.9 * index, 0.08);
     stone.castShadow = true;
     stone.receiveShadow = true;
     group.add(stone);
@@ -161,7 +161,7 @@ export function buildTerrainAndRiver(
   const cocoRockGroup = new THREE.Group();
   const cocoRockX = -2.4;
   const cocoRockZ = 2.1;
-  const cocoRockBaseY = getTerrainHeight(cocoRockX, cocoRockZ);
+  const cocoRockBaseY = getTerrainHeight(cocoRockX, cocoRockZ) - 0.14;
   cocoRockGroup.position.set(cocoRockX, cocoRockBaseY, cocoRockZ);
 
   const rockBase = new THREE.Mesh(stoneGeo, materials.stone);

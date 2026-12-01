@@ -10,10 +10,16 @@ import { createLowPolyMaterials } from './materials/lowPolyMaterials';
 import { buildTerrainAndRiver } from './builders/buildTerrainAndRiver';
 import { buildStructures } from './builders/buildStructures';
 import { buildNature } from './builders/buildNature';
-import { buildCocoPlaceholder } from './builders/buildCocoPlaceholder';
+import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
 import { ThirdPersonCameraController } from './camera/ThirdPersonCameraController';
 import { getTerrainHeight } from './terrain/terrainMath';
+import { WorldNavigationMap } from './navigation/worldNavigation';
+import { CocoAutonomyEngine } from '../personagem/autonomy/cocoAutonomyEngine';
+import {
+  InMemoryTelemetryPersistence,
+  LocalRuleBasedCognitiveAdvisor,
+} from '../servicos/aiMemoryHooks';
 import { registerWorldSnapshotProvider } from '../servicos/worldRuntimeBridge';
 
 const _projVec = new THREE.Vector3();
@@ -35,11 +41,22 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
+interface WorldCanvas3DProps {
+  expanded?: boolean;
+  fullScreen?: boolean;
+  detailsOpen?: boolean;
+  onToggleDetails?: () => void;
+}
+
 /**
  * Viewport 3D interativo do Bosque dos Vagalumes em Three.js.
- * Substitui o placeholder da Etapa 1 dentro da aba Mundo preservando o HUD do Stitch.
  */
-export function WorldCanvas3D() {
+export function WorldCanvas3D({
+  expanded = false,
+  fullScreen = false,
+  detailsOpen = false,
+  onToggleDetails,
+}: WorldCanvas3DProps) {
   const {
     state,
     selectedPoi,
@@ -47,7 +64,9 @@ export function WorldCanvas3D() {
     toggleCircadianPhase,
     setCameraMode,
     setCameraZoom,
+    cycleCameraFilter,
     selectPoi,
+    syncAutonomyState,
     triggerCapturePreview,
   } = useSimulation();
 
@@ -65,6 +84,7 @@ export function WorldCanvas3D() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<ThirdPersonCameraController | null>(null);
+  const cocoSystemRef = useRef<CocoCharacterSystem | null>(null);
 
   // Refs para projeção 3D -> 2D sem causar re-render React por frame
   const cocoBadgeRef = useRef<HTMLDivElement | null>(null);
@@ -94,6 +114,9 @@ export function WorldCanvas3D() {
 
   const setCameraModeRef = useRef(setCameraMode);
   setCameraModeRef.current = setCameraMode;
+
+  const syncAutonomyStateRef = useRef(syncAutonomyState);
+  syncAutonomyStateRef.current = syncAutonomyState;
 
   useEffect(() => {
     const mountEl = canvasMountRef.current;
@@ -134,6 +157,34 @@ export function WorldCanvas3D() {
     const structures = buildStructures(materials);
     const nature = buildNature(materials);
     const coco = buildCocoPlaceholder();
+    cocoSystemRef.current = coco;
+
+    // Lógica de navegação e máquina de estados autônoma separada da renderização
+    const navigationMap = new WorldNavigationMap(nature.getNavigationLayout());
+    const cognitiveAdvisor = new LocalRuleBasedCognitiveAdvisor();
+    const telemetryPersistence = new InMemoryTelemetryPersistence();
+    const autonomyEngine = new CocoAutonomyEngine({
+      navigationMap,
+      cognitiveAdvisor,
+      telemetryPersistence,
+      initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
+      initialVitals: {
+        curiosityPercent: explorer.vitals.curiosityPercent,
+        energyPercent: explorer.vitals.energyPercent,
+        attentionPercent: explorer.vitals.attentionPercent,
+      },
+      onMilestoneEvent: (_event, resolvedThought) => {
+        const snap = autonomyEngine.getSnapshot();
+        syncAutonomyStateRef.current({
+          behaviorState: snap.behaviorState,
+          behaviorLabel: snap.behaviorLabel,
+          currentActionText: snap.currentActionText,
+          zoneLabel: snap.zoneLabel,
+          vitals: snap.vitals,
+          thoughtQuote: resolvedThought,
+        });
+      },
+    });
 
     const extrasGroup = new THREE.Group();
     extrasGroup.name = 'ObjetosGlbDoBosque';
@@ -171,19 +222,10 @@ export function WorldCanvas3D() {
         structures.replaceBridgeWithGlb(bridgeEntry.scene);
       }
 
+      nature.applyNatureGlbs(assets.loadedGlbs);
+
       const robotEntry = assets.loadedGlbs.get('robot-glb');
       if (robotEntry) {
-        const robotPivot = normalizeGlbModel(robotEntry.scene, {
-          targetSpan: 1.35,
-          matchAxis: 'height',
-        });
-        robotPivot.name = 'RoboCompanheiroGlb';
-        const rx = -3.8;
-        const rz = -1.8;
-        robotPivot.position.set(rx, getTerrainHeight(rx, rz), rz);
-        robotPivot.rotation.y = 0.65;
-        extrasGroup.add(robotPivot);
-
         if (robotEntry.animations.length > 0) {
           robotMixer = new THREE.AnimationMixer(robotEntry.scene);
           const preferredNames = [
@@ -207,7 +249,28 @@ export function WorldCanvas3D() {
           );
           robotActions[0].play();
           robotActiveActionIdx = 0;
+          robotMixer.update(0.01);
+          robotEntry.scene.updateMatrixWorld(true);
         }
+
+        const robotPivot = normalizeGlbModel(robotEntry.scene, {
+          targetSpan: 1.35,
+          matchAxis: 'height',
+        });
+        robotPivot.name = 'RoboCompanheiroGlb';
+        const rx = -3.8;
+        const rz = -1.8;
+        const robotGroundY =
+          Math.min(
+            getTerrainHeight(rx, rz),
+            getTerrainHeight(rx + 0.35, rz),
+            getTerrainHeight(rx - 0.35, rz),
+            getTerrainHeight(rx, rz + 0.35),
+            getTerrainHeight(rx, rz - 0.35),
+          ) - 0.03;
+        robotPivot.position.set(rx, robotGroundY, rz);
+        robotPivot.rotation.y = 0.65;
+        extrasGroup.add(robotPivot);
       }
 
       const whiteboardEntry = assets.loadedGlbs.get('whiteboard-glb');
@@ -217,10 +280,18 @@ export function WorldCanvas3D() {
           matchAxis: 'height',
         });
         boardPivot.name = 'QuadroDeCampoGlb';
-        const wx = -4.4;
-        const wz = -5.8;
-        boardPivot.position.set(wx, getTerrainHeight(wx, wz), wz);
-        boardPivot.rotation.y = 0.45;
+        const wx = -5.5;
+        const wz = -1.6;
+        const boardGroundY =
+          Math.min(
+            getTerrainHeight(wx, wz),
+            getTerrainHeight(wx + 0.45, wz),
+            getTerrainHeight(wx - 0.45, wz),
+            getTerrainHeight(wx, wz + 0.3),
+            getTerrainHeight(wx, wz - 0.3),
+          ) - 0.03;
+        boardPivot.position.set(wx, boardGroundY, wz);
+        boardPivot.rotation.y = 0.42;
         extrasGroup.add(boardPivot);
       }
     });
@@ -311,6 +382,7 @@ export function WorldCanvas3D() {
     // Loop de simulação e projeção 3D -> 2D sem alocações por frame
     const clock = new THREE.Clock();
     let simElapsed = 0;
+    let vitalsSyncAccumulator = 0;
     let frameId = 0;
 
     function afterDraw(cb: () => void) {
@@ -401,13 +473,27 @@ export function WorldCanvas3D() {
         phase,
         filter,
       );
+      let cocoPose = autonomyEngine.getSnapshot();
       if (!paused) {
         terrainAndRiver.update(simElapsed);
         nature.update(simElapsed);
         robotMixer?.update(worldDelta);
+        cocoPose = autonomyEngine.step(worldDelta);
+
+        vitalsSyncAccumulator += realDelta;
+        if (vitalsSyncAccumulator >= 1.1) {
+          vitalsSyncAccumulator = 0;
+          syncAutonomyStateRef.current({
+            behaviorState: cocoPose.behaviorState,
+            behaviorLabel: cocoPose.behaviorLabel,
+            currentActionText: cocoPose.currentActionText,
+            zoneLabel: cocoPose.zoneLabel,
+            vitals: cocoPose.vitals,
+          });
+        }
       }
       structures.update(simElapsed, nightFactor);
-      coco.update(simElapsed);
+      coco.update(simElapsed, cocoPose);
 
       coco.getTargetWorldPosition(_cocoTargetVec);
       cameraController.update(
@@ -437,6 +523,7 @@ export function WorldCanvas3D() {
       renderer.domElement.removeEventListener('click', handleCanvasClick);
       cameraController.dispose();
       controllerRef.current = null;
+      cocoSystemRef.current = null;
       robotMixer?.stopAllAction();
       robotMixer = null;
       loadedAssetsHandle?.dispose();
@@ -453,12 +540,14 @@ export function WorldCanvas3D() {
     };
   }, []);
 
-  // Sincronizar modo da câmera vindo dos botões do HUD
+  // Sincronizar modo da câmera vindo dos botões do HUD usando posição viva do Coco
   useEffect(() => {
     const controller = controllerRef.current;
+    const cocoSys = cocoSystemRef.current;
     if (!controller) return;
-    if (cameraMode === 'follow' && !selectedPoi) {
-      controller.setMode('follow', new THREE.Vector3(-2.4, 0.9, 2.1));
+    if (cameraMode === 'follow' && !selectedPoi && cocoSys) {
+      cocoSys.getTargetWorldPosition(_cocoTargetVec);
+      controller.setMode('follow', _cocoTargetVec);
     } else if (cameraMode === 'overview') {
       controller.setMode('overview');
     }
@@ -472,6 +561,7 @@ export function WorldCanvas3D() {
   // Focar câmera suavemente quando um POI é selecionado
   useEffect(() => {
     const controller = controllerRef.current;
+    const cocoSys = cocoSystemRef.current;
     if (!controller) return;
     if (selectedPoi) {
       _poiTargetVec.set(
@@ -479,9 +569,10 @@ export function WorldCanvas3D() {
         selectedPoi.worldPosition.y,
         selectedPoi.worldPosition.z,
       );
-      controller.focusOnPoint(_poiTargetVec, 9.5);
-    } else if (cameraMode === 'follow') {
-      controller.setMode('follow', new THREE.Vector3(-2.4, 0.9, 2.1));
+      controller.focusOnPoint(_poiTargetVec, 8.8);
+    } else if (cameraMode === 'follow' && cocoSys) {
+      cocoSys.getTargetWorldPosition(_cocoTargetVec);
+      controller.setMode('follow', _cocoTargetVec);
     }
   }, [selectedPoi, cameraMode]);
 
@@ -490,7 +581,13 @@ export function WorldCanvas3D() {
       id={WORLD_3D_ADAPTER_SPEC.mountTargetId}
       ref={containerRef}
       data-r3f-ready="true"
-      className="relative w-full aspect-[16/10] lg:aspect-[16/10] rounded-2xl lg:rounded-3xl overflow-hidden bg-surface-container-highest shadow-md lg:shadow-xl select-none"
+      className={`relative w-full overflow-hidden bg-surface-container-highest select-none ${
+        fullScreen
+          ? 'h-full rounded-none'
+          : expanded
+            ? 'rounded-2xl lg:rounded-3xl shadow-md lg:shadow-xl aspect-[4/3] sm:aspect-[16/10] lg:aspect-auto lg:h-[70vh] lg:min-h-[460px] lg:max-h-[780px]'
+            : 'rounded-2xl lg:rounded-3xl shadow-md lg:shadow-xl aspect-[4/3] sm:aspect-[16/10]'
+      }`}
     >
       {/* Container dedicado exclusivamente ao Canvas WebGL */}
       <div
@@ -498,39 +595,30 @@ export function WorldCanvas3D() {
         className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* HUD TOPO ESQUERDA: CÂMERA DE OBSERVAÇÃO (sem backdrop-blur sobre WebGL) */}
-      <div className="absolute top-3 left-3 lg:top-4 lg:left-4 z-10 flex items-center gap-2 px-2.5 lg:px-3 py-1 lg:py-1.5 rounded-full bg-surface-container-lowest/92 shadow-sm max-w-[calc(100%-1.5rem)] pointer-events-none">
+      {/* HUD TOPO ESQUERDA: MÍNIMO DE ESTADO */}
+      <div className="absolute top-3 left-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none">
         <span
-          className={`inline-block rounded-full h-2.5 w-2.5 shrink-0 ${
+          className={`inline-block rounded-full h-2 w-2 shrink-0 ${
             isPaused ? 'bg-outline' : 'bg-primary'
           }`}
         />
-        <span className="font-label-sm text-label-sm text-on-surface uppercase tracking-wider truncate">
-          {isPaused ? 'PAUSADO' : 'MUNDO 3D AO VIVO'}
+        <span className="font-label-sm text-[11px] text-on-surface uppercase tracking-wider">
+          {isPaused ? 'PAUSADO' : 'BOSQUE 3D'}
         </span>
         <span className="hidden sm:inline text-outline-variant">•</span>
-        <span className="hidden sm:inline font-label-sm text-label-sm text-on-surface-variant font-normal truncate">
-          {world.sectorLabel}
+        <span className="hidden sm:inline font-label-sm text-[11px] text-on-surface-variant">
+          {circadianPhase === 'night' ? 'Noite' : 'Dia'} {world.dayNumber}
         </span>
       </div>
 
-      {/* HUD TOPO DIREITA: AMBIÊNCIA DO SOLSTÍCIO */}
-      <div className="hidden md:flex absolute top-4 right-4 z-10 items-center gap-3 px-3.5 py-1.5 rounded-full bg-surface-container-lowest/92 shadow-sm pointer-events-none">
-        <div className="flex items-center gap-1 font-label-sm text-label-sm text-tertiary">
-          <span className="material-symbols-outlined text-[16px]">
-            {circadianPhase === 'night' ? 'dark_mode' : 'wb_twilight'}
-          </span>
-          <span>
-            {circadianPhase === 'night' ? 'Noite dos Vagalumes' : world.seasonLabel}
-          </span>
-        </div>
-        <span className="text-outline-variant">•</span>
-        <span className="font-label-sm text-label-sm text-on-surface-variant">
-          Luz {circadianPhase === 'night' ? '28%' : `${world.microclimate.lightPercent}%`}
+      {/* HUD TOPO DIREITA: VITAIS BÁSICOS */}
+      <div className="hidden sm:flex absolute top-3 right-3 z-10 items-center gap-2.5 px-3 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none font-label-sm text-[11px] text-on-surface-variant">
+        <span className="text-tertiary font-medium">
+          Curiosidade {explorer.vitals.curiosityPercent}%
         </span>
         <span className="text-outline-variant">•</span>
-        <span className="font-label-sm text-label-sm text-on-surface-variant">
-          Vento {world.microclimate.windKmh}km/h
+        <span className="text-primary font-medium">
+          Energia {explorer.vitals.energyPercent}%
         </span>
       </div>
 
@@ -551,24 +639,24 @@ export function WorldCanvas3D() {
                 type="button"
                 onClick={() => selectPoi(poi.id)}
                 aria-label={poi.label}
-                className={`w-7 h-7 lg:w-8 lg:h-8 rounded-full shadow-md flex items-center justify-center hover:scale-110 transition-transform cursor-pointer ${
+                className={`w-7 h-7 rounded-full shadow-md flex items-center justify-center hover:scale-110 transition-transform cursor-pointer ${
                   isSelected
                     ? 'bg-primary text-on-primary ring-2 ring-surface'
-                    : 'bg-surface-container-lowest/95 text-secondary'
+                    : 'bg-surface-container-lowest/92 text-secondary'
                 }`}
               >
-                <span className="material-symbols-outlined text-[16px] lg:text-[18px]">
+                <span className="material-symbols-outlined text-[15px]">
                   {poi.icon}
                 </span>
               </button>
               <div
-                className={`absolute left-9 transition-opacity bg-surface-container-lowest/95 px-2.5 py-1 rounded-lg shadow-md whitespace-nowrap pointer-events-none ${
+                className={`absolute left-8 transition-opacity bg-surface-container-lowest/95 px-2 py-0.5 rounded-md shadow-md whitespace-nowrap pointer-events-none ${
                   isSelected
                     ? 'opacity-100'
                     : 'opacity-0 group-hover/pin:opacity-100'
                 }`}
               >
-                <span className="font-label-sm text-label-sm text-on-surface font-medium">
+                <span className="font-label-sm text-[11px] text-on-surface font-medium">
                   {poi.label}
                 </span>
               </div>
@@ -577,7 +665,7 @@ export function WorldCanvas3D() {
         );
       })}
 
-      {/* CARD FLUTUANTE DO COCO PROJETADO SOBRE A POSIÇÃO 3D */}
+      {/* ETIQUETA COMPACTA DO COCO SOBRE A POSIÇÃO 3D */}
       <div
         ref={cocoBadgeRef}
         style={{ top: 0, left: 0, opacity: 0 }}
@@ -589,36 +677,29 @@ export function WorldCanvas3D() {
             selectPoi(null);
             setCameraMode('follow');
           }}
-          className="pointer-events-auto bg-surface-container-lowest/95 p-1.5 lg:p-2 rounded-2xl shadow-[0_8px_20px_rgba(0,0,0,0.12)] flex items-center gap-2 max-w-[220px] sm:max-w-xs hover:shadow-xl transition-shadow cursor-pointer text-left"
+          className="pointer-events-auto bg-surface-container-lowest/92 px-2 py-1 rounded-full shadow-md flex items-center gap-1.5 hover:shadow-lg transition-shadow cursor-pointer"
         >
           <img
             alt="Avatar 3D de Coco"
             src={explorer.avatarUrl}
-            className="w-7 h-7 lg:w-9 lg:h-9 rounded-xl object-cover ring-2 ring-primary/20 shrink-0"
+            className="w-5 h-5 rounded-full object-cover ring-1 ring-primary/30 shrink-0"
           />
-          <div className="flex flex-col min-w-0 pr-1">
-            <div className="flex items-center gap-1.5">
-              <span className="font-title-sm text-title-sm text-primary leading-tight">
-                {explorer.name}
-              </span>
-              <span className="px-1.5 py-0.5 rounded bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-[10px] whitespace-nowrap">
-                Curiosidade {explorer.vitals.curiosityPercent}%
-              </span>
-            </div>
-            <span className="hidden sm:block font-body-sm text-body-sm text-on-surface-variant truncate">
-              {explorer.currentAction}
-            </span>
-          </div>
+          <span className="font-title-sm text-[12px] text-primary leading-none">
+            {explorer.name}
+          </span>
+          <span className="px-1.5 py-0.5 rounded-full bg-tertiary-fixed text-on-tertiary-fixed-variant font-label-sm text-[10px] leading-none">
+            {explorer.behaviorLabel}
+          </span>
         </button>
-        <div className="w-3 h-2 bg-surface-container-lowest [clip-path:polygon(50%_100%,0_0,100%_0)] shadow-sm" />
+        <div className="w-2.5 h-1.5 bg-surface-container-lowest/92 [clip-path:polygon(50%_100%,0_0,100%_0)]" />
       </div>
 
       {/* POPUP INFORMATIVO DO PINO SELECIONADO */}
       {selectedPoi && (
-        <div className="hidden sm:flex absolute bottom-18 left-4 z-20 max-w-xs bg-surface-container-lowest/95 p-3 rounded-2xl shadow-lg border border-outline-variant/40 flex-col gap-1">
+        <div className="hidden sm:flex absolute bottom-16 left-3 z-20 max-w-xs bg-surface-container-lowest/95 p-2.5 rounded-xl shadow-lg border border-outline-variant/30 flex-col gap-1">
           <div className="flex items-center justify-between gap-2">
-            <span className="font-label-md text-label-md text-primary flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[16px]">
+            <span className="font-label-md text-[12px] text-primary flex items-center gap-1">
+              <span className="material-symbols-outlined text-[15px]">
                 {selectedPoi.icon}
               </span>
               {selectedPoi.label}
@@ -629,33 +710,29 @@ export function WorldCanvas3D() {
               className="text-on-surface-variant hover:text-on-surface cursor-pointer"
               aria-label="Fechar detalhes do ponto"
             >
-              <span className="material-symbols-outlined text-[16px]">close</span>
+              <span className="material-symbols-outlined text-[15px]">close</span>
             </button>
           </div>
-          <p className="font-body-sm text-body-sm text-on-surface-variant">
+          <p className="font-body-sm text-[12px] text-on-surface-variant">
             {selectedPoi.description}
           </p>
         </div>
       )}
 
-      {/* DICA DISCRETA DE CONTROLE */}
-      <div className="hidden xl:flex absolute bottom-16 right-4 z-10 px-2.5 py-1 rounded-lg bg-surface-container-lowest/88 font-label-sm text-[11px] text-on-surface-variant pointer-events-none">
-        Arraste para girar • Scroll para zoom • WASD ou botão direito para explorar
-      </div>
-
-      {/* HUD BARRA INFERIOR DE CONTROLES DO VIEWPORT */}
-      <div className="absolute bottom-2.5 inset-x-3 lg:bottom-4 lg:inset-x-4 z-10 flex items-center justify-between gap-space-sm flex-wrap pointer-events-none">
-        <div className="pointer-events-auto flex items-center gap-1.5 p-1 lg:p-1.5 rounded-xl lg:rounded-2xl bg-surface-container-lowest/95 shadow-md">
+      {/* HUD BARRA INFERIOR MINIMALISTA DE JOGO */}
+      <div className="absolute bottom-3 inset-x-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
+        <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-surface-container-lowest/92 shadow-md">
           <button
             type="button"
             onClick={togglePaused}
-            className="flex items-center gap-1 px-2.5 lg:px-3 py-1.5 rounded-lg lg:rounded-xl bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors font-label-sm text-label-sm cursor-pointer"
+            title={isPaused ? 'Retomar' : 'Pausar'}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors font-label-sm text-[12px] cursor-pointer"
           >
             <span className="material-symbols-outlined text-[16px] text-tertiary">
               {isPaused ? 'play_arrow' : 'pause'}
             </span>
             <span className="hidden sm:inline">
-              {isPaused ? 'Retomar' : 'Pausar Simulação'}
+              {isPaused ? 'Retomar' : 'Pausar'}
             </span>
           </button>
 
@@ -665,7 +742,7 @@ export function WorldCanvas3D() {
               selectPoi(null);
               setCameraMode('follow');
             }}
-            className={`flex items-center gap-1 px-2.5 lg:px-3 py-1.5 rounded-lg lg:rounded-xl font-label-sm text-label-sm shadow-sm transition-colors cursor-pointer ${
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-label-sm text-[12px] transition-colors cursor-pointer ${
               cameraMode === 'follow' && !selectedPoi
                 ? 'bg-primary-container text-on-primary-container'
                 : 'bg-surface-container text-on-surface-variant hover:bg-surface-container-high'
@@ -676,27 +753,16 @@ export function WorldCanvas3D() {
             </span>
             <span>Seguir Coco</span>
           </button>
-
-          <button
-            type="button"
-            onClick={triggerCapturePreview}
-            className="sm:hidden flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-secondary-container text-on-secondary-container font-label-sm text-label-sm shadow-sm cursor-pointer"
-          >
-            <span className="material-symbols-outlined text-[16px]">
-              photo_camera
-            </span>
-            <span>Capturar</span>
-          </button>
         </div>
 
-        <div className="pointer-events-auto hidden sm:flex items-center gap-2 p-1.5 rounded-2xl bg-surface-container-lowest/95 shadow-md">
-          <div className="flex items-center bg-surface-container rounded-xl p-0.5">
+        <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-surface-container-lowest/92 shadow-md">
+          <div className="hidden sm:flex items-center bg-surface-container rounded-lg p-0.5">
             {([100, 130, 160] as const).map((zoom) => (
               <button
                 key={zoom}
                 type="button"
                 onClick={() => setCameraZoom(zoom)}
-                className={`px-2 py-1 rounded-lg font-label-sm text-label-sm transition-colors cursor-pointer ${
+                className={`px-2 py-1 rounded-md font-label-sm text-[11px] transition-colors cursor-pointer ${
                   cameraZoom === zoom
                     ? 'text-primary bg-surface-container-lowest shadow-sm'
                     : 'text-on-surface-variant hover:text-on-surface'
@@ -713,8 +779,8 @@ export function WorldCanvas3D() {
               selectPoi(null);
               setCameraMode(cameraMode === 'overview' ? 'follow' : 'overview');
             }}
-            title="Alternar Visão Panorâmica / Terceira Pessoa"
-            className={`p-2 rounded-xl transition-colors cursor-pointer ${
+            title="Visão Panorâmica / Terceira Pessoa"
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
               cameraMode !== 'follow'
                 ? 'bg-primary-container text-on-primary-container'
                 : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
@@ -727,7 +793,7 @@ export function WorldCanvas3D() {
             type="button"
             onClick={toggleCircadianPhase}
             title="Alternar Dia e Noite"
-            className={`p-2 rounded-xl transition-colors cursor-pointer ${
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
               circadianPhase === 'night'
                 ? 'bg-secondary-container text-on-secondary-container'
                 : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
@@ -737,6 +803,43 @@ export function WorldCanvas3D() {
               {circadianPhase === 'night' ? 'light_mode' : 'bedtime'}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={cycleCameraFilter}
+            title="Alternar Filtro Visual"
+            className="hidden sm:inline-flex p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">tune</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={triggerCapturePreview}
+            title="Capturar Foto 3D"
+            className="p-1.5 rounded-lg text-on-surface-variant hover:bg-surface-container hover:text-on-surface transition-colors cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[18px]">
+              photo_camera
+            </span>
+          </button>
+
+          {onToggleDetails && (
+            <button
+              type="button"
+              onClick={onToggleDetails}
+              title="Detalhes do Explorador"
+              className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                detailsOpen
+                  ? 'bg-primary-container text-on-primary-container'
+                  : 'text-on-surface-variant hover:bg-surface-container hover:text-on-surface'
+              }`}
+            >
+              <span className="material-symbols-outlined text-[18px]">
+                dock_to_left
+              </span>
+            </button>
+          )}
         </div>
       </div>
     </div>

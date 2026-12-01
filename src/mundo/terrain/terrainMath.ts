@@ -96,7 +96,8 @@ function distanceToSegment2D(
 
 /**
  * Altura determinística do terreno Low Poly.
- * Mantém a clareira suave, escava o leito do rio e cria colinas aconchegantes ao redor.
+ * Mantém a clareira suave, cria platôs nivelados para a cabana e cabeceiras da ponte,
+ * e garante canal contínuo do rio abaixo da linha d'água com margens firmes acima dela.
  */
 export function getTerrainHeight(x: number, z: number): number {
   const distFromCenter = Math.hypot(x, z);
@@ -106,19 +107,54 @@ export function getTerrainHeight(x: number, z: number): number {
     Math.sin(x * 0.17) * Math.cos(z * 0.15) * 0.85 +
     Math.sin(x * 0.33 + 1.2) * Math.sin(z * 0.29) * 0.35;
 
-  // Elevação gradual nas bordas externas para criar moldura de bosque natural
-  const perimeterRise = THREE.MathUtils.smoothstep(distFromCenter, 15, 34) * 3.4;
+  // Elevação gradual nas bordas externas, reduzida no corredor do rio para a água fluir até a borda
+  const riverDist = getRiverDistance(x, z);
+  const hw = getRiverHalfWidth(z);
+  const riverCorridorSuppress = 1 - THREE.MathUtils.smoothstep(riverDist, hw, hw + 5.5);
+  const perimeterRise =
+    THREE.MathUtils.smoothstep(distFromCenter, 15, 34) *
+    3.4 *
+    (1 - riverCorridorSuppress * 0.92);
 
   // Clareira central nivelada suavemente para cabana, ponte e exploração
   const clearingFlatten = getClearingFactor(x, z);
-  const baseHeight =
+  let baseHeight =
     rollingHills * (1 - clearingFlatten * 0.72) + perimeterRise;
 
-  // Escavação do canal do rio
-  const riverMask = getRiverFactor(x, z);
-  const riverCarve = riverMask * 1.15;
+  // Platô nivelado sob a Cabana (-6.5, -4.8) para evitar cantos flutuando
+  const cabinDist = Math.hypot(x + 6.5, z + 4.8);
+  const cabinPlateau = 1 - THREE.MathUtils.smoothstep(cabinDist, 3.0, 5.4);
+  baseHeight = THREE.MathUtils.lerp(baseHeight, 0.06, cabinPlateau);
 
-  return baseHeight - riverCarve;
+  // Cabeceiras da ponte (z = 0.4) niveladas nas duas margens para encaixe exato das rampas
+  const bridgeApproachX = Math.abs(x - getRiverCenterX(0.4));
+  const bridgeApproachZ = Math.abs(z - 0.4);
+  if (bridgeApproachZ < 3.4 && bridgeApproachX > hw + 0.5 && bridgeApproachX < 6.4) {
+    const zWeight = 1 - THREE.MathUtils.smoothstep(bridgeApproachZ, 1.4, 3.4);
+    const xWeight =
+      THREE.MathUtils.smoothstep(bridgeApproachX, hw + 0.5, hw + 1.4) *
+      (1 - THREE.MathUtils.smoothstep(bridgeApproachX, 4.4, 6.4));
+    baseHeight = THREE.MathUtils.lerp(baseHeight, 0.12, zWeight * xWeight);
+  }
+
+  // Margem firme acima da água antes de descer ao canal, evitando água flutuando em baixadas
+  const bankGuard =
+    THREE.MathUtils.smoothstep(riverDist, hw + 0.4, hw + 1.6) *
+    (1 - THREE.MathUtils.smoothstep(riverDist, hw + 1.8, hw + 4.0));
+  if (bankGuard > 0) {
+    baseHeight = THREE.MathUtils.lerp(
+      baseHeight,
+      Math.max(baseHeight, WATER_LEVEL + 0.36),
+      bankGuard,
+    );
+  }
+
+  // Escavação garantida do leito do rio sempre abaixo de WATER_LEVEL (-0.32)
+  const riverMask = getRiverFactor(x, z);
+  if (riverMask <= 0) return baseHeight;
+
+  const riverBedTarget = WATER_LEVEL - 0.85;
+  return THREE.MathUtils.lerp(baseHeight, riverBedTarget, riverMask);
 }
 
 /**

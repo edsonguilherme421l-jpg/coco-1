@@ -31,7 +31,7 @@ export function buildStructures(
   cabinGroup.name = 'CabanaDosTroncos';
   const cabinX = -6.5;
   const cabinZ = -4.8;
-  const cabinY = getTerrainHeight(cabinX, cabinZ);
+  const cabinY = getTerrainHeight(cabinX, cabinZ) - 0.04;
   cabinGroup.position.set(cabinX, cabinY, cabinZ);
   cabinGroup.rotation.y = 0.56;
 
@@ -248,7 +248,7 @@ export function buildStructures(
   bridgeGroup.name = 'PonteDoRiacho';
   const bridgeZ = 0.4;
   const bridgeX = getRiverCenterX(bridgeZ);
-  bridgeGroup.position.set(bridgeX, 0.12, bridgeZ);
+  bridgeGroup.position.set(bridgeX, 0.0, bridgeZ);
   bridgeGroup.rotation.y = 0.22;
 
   const proceduralBridgeGroup = new THREE.Group();
@@ -300,6 +300,7 @@ export function buildStructures(
 
   let glbCabinPivot: THREE.Group | null = null;
   let glbBridgePivot: THREE.Group | null = null;
+  let glbBridgeSupports: THREE.Group | null = null;
 
   return {
     group,
@@ -326,16 +327,46 @@ export function buildStructures(
       if (glbBridgePivot) {
         bridgeGroup.remove(glbBridgePivot);
       }
+      if (glbBridgeSupports) {
+        bridgeGroup.remove(glbBridgeSupports);
+      }
       bridgeGroup.remove(proceduralBridgeGroup);
+
       glbBridgePivot = normalizeGlbModel(bridgeScene, {
-        targetSpan: 6.4,
+        targetSpan: 8.6,
         matchAxis: 'longest-xz',
         orientLongestAxisToX: true,
       });
       glbBridgePivot.name = 'PonteGlbModel';
-      // Assenta os pilares da ponte na calha do riacho mantendo o tabuleiro acessível nas margens
-      glbBridgePivot.position.y = -0.22;
+      // Encaixa as rampas nas margens niveladas (+0.12) e afunda os pilares abaixo da linha d'água
+      glbBridgePivot.position.y = -0.34;
       bridgeGroup.add(glbBridgePivot);
+
+      // Pilares submersos e cabeceiras de pedra conectando a ponte firmemente ao leito e às margens
+      glbBridgeSupports = new THREE.Group();
+      glbBridgeSupports.name = 'PilaresECabeceirasDaPonte';
+
+      const submergedPierGeo = trackGeo(new THREE.BoxGeometry(0.32, 1.25, 0.32));
+      for (const px of [-2.45, -1.05, 1.05, 2.45]) {
+        for (const pz of [-1.55, 1.55]) {
+          const pier = new THREE.Mesh(submergedPierGeo, materials.woodDark);
+          pier.position.set(px, -0.78, pz);
+          pier.castShadow = true;
+          pier.receiveShadow = true;
+          glbBridgeSupports.add(pier);
+        }
+      }
+
+      const abutmentGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.45, 3.2));
+      for (const ax of [-3.95, 3.95]) {
+        const abutment = new THREE.Mesh(abutmentGeo, materials.stone);
+        abutment.position.set(ax, -0.1, 0);
+        abutment.receiveShadow = true;
+        abutment.castShadow = true;
+        glbBridgeSupports.add(abutment);
+      }
+
+      bridgeGroup.add(glbBridgeSupports);
     },
     update: (elapsedTime: number, nightFactor: number) => {
       // Fumaça subindo suavemente da chaminé

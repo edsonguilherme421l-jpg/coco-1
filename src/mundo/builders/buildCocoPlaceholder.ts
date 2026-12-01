@@ -1,21 +1,36 @@
 import * as THREE from 'three';
 import { getTerrainHeight } from '../terrain/terrainMath';
+import type { CocoPoseMode } from '../../personagem/autonomy/types';
+
+export interface CocoRenderPose {
+  x: number;
+  y: number;
+  z: number;
+  headingRad: number;
+  lookYawOffset: number;
+  poseMode: CocoPoseMode;
+  speedNormalized: number;
+}
 
 export interface CocoCharacterSystem {
   group: THREE.Group;
   headAnchorWorld: THREE.Vector3;
   getTargetWorldPosition: (out: THREE.Vector3) => THREE.Vector3;
-  update: (elapsedTime: number) => void;
+  update: (elapsedTime: number, pose?: CocoRenderPose) => void;
   dispose: () => void;
 }
 
 /**
- * Modelo provisório composto em Cartoon Low Poly (Grupo 12+ partes) representando Coco
- * na margem do riacho, até que um coco.glb seja fornecido ou a Etapa 3 integre locomoção.
+ * Modelo provisório composto em Cartoon Low Poly (Grupo 12+ partes) representando Coco.
+ * Mantém o visual provisório enquanto recebe posição, orientação e animação procedural
+ * da máquina de estados autônoma (caminhar, observar, descansar).
  */
 export function buildCocoPlaceholder(): CocoCharacterSystem {
   const group = new THREE.Group();
   group.name = 'CocoPersonagemProvisorio';
+
+  const bodyRoot = new THREE.Group();
+  group.add(bodyRoot);
 
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -73,10 +88,10 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
     }),
   );
 
-  // Posicionar sobre a rocha musgosa na margem do riacho
+  // Posição inicial sobre a rocha musgosa na margem do riacho
   const baseX = -2.4;
   const baseZ = 2.1;
-  const rockTopY = getTerrainHeight(baseX, baseZ) + 0.62;
+  const rockTopY = getTerrainHeight(baseX, baseZ) + 0.48;
   group.position.set(baseX, rockTopY, baseZ);
   group.rotation.y = 0.78;
 
@@ -86,77 +101,87 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
     matFurDark,
   );
   torso.scale.set(0.92, 1.15, 0.85);
-  torso.position.y = 0.36;
+  torso.position.y = 0.46;
   torso.castShadow = true;
-  group.add(torso);
+  bodyRoot.add(torso);
 
   const belly = new THREE.Mesh(
     trackGeo(new THREE.DodecahedronGeometry(0.22, 0)),
     matFurLight,
   );
   belly.scale.set(0.88, 1.05, 0.65);
-  belly.position.set(0, 0.35, 0.14);
-  group.add(belly);
+  belly.position.set(0, 0.45, 0.14);
+  bodyRoot.add(belly);
 
   // Alça da mochila de couro transversal + fivela
   const strap = new THREE.Mesh(
     trackGeo(new THREE.TorusGeometry(0.29, 0.04, 5, 10)),
     matLeather,
   );
-  strap.position.set(0, 0.4, 0.01);
+  strap.position.set(0, 0.5, 0.01);
   strap.rotation.set(0.35, 0.2, 0.68);
-  group.add(strap);
+  bodyRoot.add(strap);
 
   const buckle = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.09, 0.09, 0.04)),
     matBrass,
   );
-  buckle.position.set(0.08, 0.45, 0.27);
+  buckle.position.set(0.08, 0.55, 0.27);
   buckle.rotation.z = 0.68;
-  group.add(buckle);
+  bodyRoot.add(buckle);
 
   // Bolsa traseira
   const satchel = new THREE.Mesh(
     trackGeo(new THREE.BoxGeometry(0.24, 0.22, 0.14)),
     matLeather,
   );
-  satchel.position.set(-0.12, 0.28, -0.24);
+  satchel.position.set(-0.12, 0.38, -0.24);
   satchel.rotation.y = -0.35;
   satchel.castShadow = true;
-  group.add(satchel);
+  bodyRoot.add(satchel);
 
-  // Perninhas e bracinhos apoiados
-  const limbGeo = trackGeo(new THREE.CylinderGeometry(0.075, 0.065, 0.32, 6));
+  // Braços e pernas com pivôs articulados para caminhada, observação e descanso
+  const limbGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.06, 0.3, 6));
+  limbGeo.translate(0, -0.14, 0);
+
+  const armPivots: THREE.Group[] = [];
+  const legPivots: THREE.Group[] = [];
+
   for (const xSign of [-1, 1]) {
+    const armPivot = new THREE.Group();
+    armPivot.position.set(xSign * 0.28, 0.58, 0.04);
     const arm = new THREE.Mesh(limbGeo, matFurDark);
-    arm.position.set(xSign * 0.27, 0.34, 0.12);
-    arm.rotation.set(-0.45, 0, xSign * 0.25);
+    arm.rotation.z = xSign * 0.18;
     arm.castShadow = true;
-    group.add(arm);
+    armPivot.add(arm);
+    bodyRoot.add(armPivot);
+    armPivots.push(armPivot);
 
+    const legPivot = new THREE.Group();
+    legPivot.position.set(xSign * 0.14, 0.26, 0.03);
     const leg = new THREE.Mesh(limbGeo, matFurDark);
-    leg.position.set(xSign * 0.15, 0.11, 0.16);
-    leg.rotation.set(1.2, 0, xSign * 0.15);
     leg.castShadow = true;
-    group.add(leg);
+    legPivot.add(leg);
+    bodyRoot.add(legPivot);
+    legPivots.push(legPivot);
   }
 
   // Cauda curvada
   const tailCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0.18, -0.22),
-    new THREE.Vector3(-0.18, 0.25, -0.45),
-    new THREE.Vector3(-0.34, 0.48, -0.36),
+    new THREE.Vector3(0, 0.28, -0.22),
+    new THREE.Vector3(-0.18, 0.35, -0.45),
+    new THREE.Vector3(-0.34, 0.58, -0.36),
   ]);
   const tail = new THREE.Mesh(
     trackGeo(new THREE.TubeGeometry(tailCurve, 8, 0.045, 5, false)),
     matFurDark,
   );
   tail.castShadow = true;
-  group.add(tail);
+  bodyRoot.add(tail);
 
-  // Cabeça articulada para animação sutil de curiosidade
+  // Cabeça articulada para animação de curiosidade e observação
   const headPivot = new THREE.Group();
-  headPivot.position.set(0, 0.72, 0.03);
+  headPivot.position.set(0, 0.82, 0.03);
 
   const head = new THREE.Mesh(
     trackGeo(new THREE.IcosahedronGeometry(0.32, 1)),
@@ -209,24 +234,84 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
   tuft.rotation.z = -0.18;
   headPivot.add(tuft);
 
-  group.add(headPivot);
+  bodyRoot.add(headPivot);
 
-  const headAnchorWorld = new THREE.Vector3();
+  const headAnchorWorld = new THREE.Vector3(baseX, rockTopY + 1.5, baseZ);
+  let walkCyclePhase = 0;
+  let lastElapsed = 0;
 
   return {
     group,
     headAnchorWorld,
     getTargetWorldPosition: (out: THREE.Vector3) => {
-      out.set(baseX, rockTopY + 0.72, baseZ);
+      out.set(group.position.x, group.position.y + 0.82, group.position.z);
       return out;
     },
-    update: (elapsedTime: number) => {
-      // Respiração leve e olhar curioso para os vagalumes
-      torso.scale.y = 1.15 + Math.sin(elapsedTime * 2.2) * 0.025;
-      headPivot.rotation.y = Math.sin(elapsedTime * 0.85) * 0.24;
-      headPivot.rotation.x = Math.sin(elapsedTime * 1.1) * 0.06 - 0.05;
-      tail.rotation.y = Math.sin(elapsedTime * 1.6) * 0.14;
-      headAnchorWorld.set(baseX, rockTopY + 1.45, baseZ);
+    update: (elapsedTime: number, pose?: CocoRenderPose) => {
+      const dt = Math.max(0, Math.min(elapsedTime - lastElapsed, 0.1));
+      lastElapsed = elapsedTime;
+
+      const mode: CocoPoseMode = pose?.poseMode ?? 'observe';
+      const speedNorm = pose?.speedNormalized ?? 0;
+
+      if (pose) {
+        group.position.set(pose.x, pose.y, pose.z);
+        group.rotation.y = pose.headingRad;
+      }
+
+      if (mode === 'walk' && speedNorm > 0.05) {
+        walkCyclePhase += dt * (7.5 + speedNorm * 4.5);
+        const swing = Math.sin(walkCyclePhase);
+        const bounce = Math.abs(Math.sin(walkCyclePhase)) * 0.055 * speedNorm;
+
+        bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, bounce, 0.35);
+        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0.08 * speedNorm, 0.2);
+
+        legPivots[0].rotation.x = swing * 0.62 * speedNorm;
+        legPivots[1].rotation.x = -swing * 0.62 * speedNorm;
+        armPivots[0].rotation.x = -swing * 0.52 * speedNorm;
+        armPivots[1].rotation.x = swing * 0.52 * speedNorm;
+
+        torso.scale.y = 1.15 + Math.sin(walkCyclePhase * 2) * 0.025;
+        headPivot.rotation.y = pose?.lookYawOffset ?? 0;
+        headPivot.rotation.x = 0.04;
+        tail.rotation.y = Math.sin(elapsedTime * 4.2) * 0.24;
+      } else if (mode === 'rest') {
+        bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, -0.1, 0.15);
+        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0.05, 0.15);
+
+        // Pernas dobradas para frente em postura sentada de descanso
+        legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, -1.15, 0.15);
+        legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -1.15, 0.15);
+        armPivots[0].rotation.x = THREE.MathUtils.lerp(armPivots[0].rotation.x, -0.35, 0.15);
+        armPivots[1].rotation.x = THREE.MathUtils.lerp(armPivots[1].rotation.x, -0.35, 0.15);
+
+        torso.scale.y = 1.13 + Math.sin(elapsedTime * 1.4) * 0.028;
+        headPivot.rotation.y = pose?.lookYawOffset ?? Math.sin(elapsedTime * 0.5) * 0.12;
+        headPivot.rotation.x = 0.12 + Math.sin(elapsedTime * 0.9) * 0.03;
+        tail.rotation.y = Math.sin(elapsedTime * 0.9) * 0.08;
+      } else {
+        // Modo observando: postura atenta e curiosa
+        bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, 0, 0.2);
+        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0, 0.2);
+
+        legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, 0.06, 0.2);
+        legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -0.04, 0.2);
+        armPivots[0].rotation.x = THREE.MathUtils.lerp(armPivots[0].rotation.x, -0.22, 0.2);
+        armPivots[1].rotation.x = THREE.MathUtils.lerp(armPivots[1].rotation.x, -0.18, 0.2);
+
+        torso.scale.y = 1.15 + Math.sin(elapsedTime * 2.2) * 0.025;
+        headPivot.rotation.y =
+          pose?.lookYawOffset ?? Math.sin(elapsedTime * 0.85) * 0.24;
+        headPivot.rotation.x = Math.sin(elapsedTime * 1.1) * 0.06 - 0.05;
+        tail.rotation.y = Math.sin(elapsedTime * 1.6) * 0.14;
+      }
+
+      headAnchorWorld.set(
+        group.position.x,
+        group.position.y + (mode === 'rest' ? 1.38 : 1.52),
+        group.position.z,
+      );
     },
     dispose: () => {
       geometries.forEach((g) => g.dispose());

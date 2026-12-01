@@ -3,7 +3,6 @@ import type { AppTabId } from './types/navigation';
 import { SimulationProvider } from './simulacao/SimulationContext';
 import { AppHeader } from './interface/layout/AppHeader';
 import { MobileBottomNav } from './interface/layout/MobileBottomNav';
-import { WorldFooterBar } from './interface/layout/WorldFooterBar';
 import { MundoView } from './interface/views/MundoView';
 import { DiarioView } from './interface/views/DiarioView';
 import { MemoriaView } from './interface/views/MemoriaView';
@@ -13,12 +12,21 @@ import { ConversarView } from './interface/views/ConversarView';
 
 function AppShell() {
   const [activeTab, setActiveTab] = useState<AppTabId>('mundo');
+  const isMundo = activeTab === 'mundo';
 
   return (
-    <div className="min-h-screen flex flex-col bg-surface text-on-surface">
+    <div
+      className={`flex flex-col bg-surface text-on-surface ${
+        isMundo ? 'h-dvh overflow-hidden' : 'min-h-screen'
+      }`}
+    >
       <AppHeader activeTab={activeTab} onSelectTab={setActiveTab} />
 
-      <main className="w-full pt-16 bg-surface flex-1">
+      <main
+        className={`w-full pt-12 lg:pt-14 bg-surface flex-1 ${
+          isMundo ? 'min-h-0 flex flex-col pb-13 lg:pb-0' : ''
+        }`}
+      >
         {activeTab === 'mundo' && <MundoView onNavigateTab={setActiveTab} />}
         {activeTab === 'diario' && <DiarioView />}
         {activeTab === 'memoria' && <MemoriaView />}
@@ -27,7 +35,6 @@ function AppShell() {
         {activeTab === 'conversar' && <ConversarView />}
       </main>
 
-      {activeTab === 'mundo' && <WorldFooterBar />}
       <MobileBottomNav activeTab={activeTab} onSelectTab={setActiveTab} />
     </div>
   );

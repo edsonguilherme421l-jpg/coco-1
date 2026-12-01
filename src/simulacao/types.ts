@@ -12,6 +12,10 @@ import type {
   ThoughtBubbleState,
 } from '../personagem/types';
 import type { MemoryGraphState } from '../memoria/types';
+import type {
+  CocoBehaviorState,
+  CocoVitalsSnapshot,
+} from '../personagem/autonomy/types';
 
 export type SimulationSpeed = 1 | 2;
 
@@ -35,6 +39,15 @@ export interface SimulationState {
   memoryGraph: MemoryGraphState;
 }
 
+export interface AutonomySyncPayload {
+  behaviorState: CocoBehaviorState;
+  behaviorLabel: string;
+  currentActionText: string;
+  zoneLabel: string;
+  vitals: CocoVitalsSnapshot;
+  thoughtQuote?: string | null;
+}
+
 export interface SimulationContextValue {
   state: SimulationState;
   selectedPoi: PointOfInterest | null;
@@ -48,6 +61,7 @@ export interface SimulationContextValue {
   selectPoi: (poiId: string | null) => void;
   selectInventoryItem: (itemId: string | null) => void;
   encourageThought: () => void;
+  syncAutonomyState: (payload: AutonomySyncPayload) => void;
   triggerCapturePreview: () => void;
   clearCapturePreview: () => void;
 }

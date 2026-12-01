@@ -15,7 +15,11 @@ import {
 } from '../personagem/cocoData';
 import { InMemoryGraphRepository } from '../memoria/memoryRepository';
 import { captureWorldSnapshot } from '../servicos/worldRuntimeBridge';
-import type { SimulationContextValue, SimulationState } from './types';
+import type {
+  AutonomySyncPayload,
+  SimulationContextValue,
+  SimulationState,
+} from './types';
 
 const SimulationContext = createContext<SimulationContextValue | null>(null);
 
@@ -131,6 +135,44 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
+  const syncAutonomyState = useCallback((payload: AutonomySyncPayload) => {
+    setState((prev) => {
+      const nextThought =
+        payload.thoughtQuote && payload.thoughtQuote !== prev.thought.quote
+          ? {
+              ...prev.thought,
+              id: `thought-auto-${Date.now()}`,
+              quote: payload.thoughtQuote,
+              updatedAgoLabel: 'agora mesmo',
+            }
+          : prev.thought;
+
+      return {
+        ...prev,
+        thoughtEncouraged:
+          payload.thoughtQuote && payload.thoughtQuote !== prev.thought.quote
+            ? false
+            : prev.thoughtEncouraged,
+        world: {
+          ...prev.world,
+          zoneLabel: payload.zoneLabel,
+        },
+        explorer: {
+          ...prev.explorer,
+          behaviorState: payload.behaviorState,
+          behaviorLabel: payload.behaviorLabel,
+          currentAction: payload.currentActionText,
+          vitals: {
+            curiosityPercent: payload.vitals.curiosityPercent,
+            energyPercent: payload.vitals.energyPercent,
+            attentionPercent: payload.vitals.attentionPercent,
+          },
+        },
+        thought: nextThought,
+      };
+    });
+  }, []);
+
   const triggerCapturePreview = useCallback(() => {
     const dataUrl = captureWorldSnapshot();
     setState((prev) => ({
@@ -172,6 +214,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectPoi,
       selectInventoryItem,
       encourageThought,
+      syncAutonomyState,
       triggerCapturePreview,
       clearCapturePreview,
     }),
@@ -188,6 +231,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectPoi,
       selectInventoryItem,
       encourageThought,
+      syncAutonomyState,
       triggerCapturePreview,
       clearCapturePreview,
     ],

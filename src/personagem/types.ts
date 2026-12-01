@@ -1,3 +1,5 @@
+import type { CocoBehaviorState } from './autonomy/types';
+
 export interface ExplorerVitals {
   curiosityPercent: number;
   energyPercent: number;
@@ -11,6 +13,8 @@ export interface ExplorerProfile {
   level: number;
   roleTitle: string;
   avatarUrl: string;
+  behaviorState: CocoBehaviorState;
+  behaviorLabel: string;
   currentAction: string;
   bioQuote: string;
   moodLabel: string;

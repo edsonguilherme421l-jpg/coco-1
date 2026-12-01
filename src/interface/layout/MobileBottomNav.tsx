@@ -84,9 +84,9 @@ export function MobileBottomNav({
 
       <nav
         aria-label="Navegação inferior mobile"
-        className="lg:hidden fixed bottom-0 w-full z-50 pb-safe bg-surface/90 backdrop-blur-xl shadow-[0_-2px_12px_rgba(0,0,0,0.05)]"
+        className="lg:hidden fixed bottom-0 w-full z-50 pb-safe bg-surface/92 backdrop-blur-xl shadow-[0_-2px_12px_rgba(0,0,0,0.05)]"
       >
-        <div className="h-16 px-space-xs flex items-center justify-around">
+        <div className="h-13 px-space-xs flex items-center justify-around">
           {primaryTabs.map((tab) => {
             const isActive = tab.id === activeTab;
             return (
@@ -95,16 +95,16 @@ export function MobileBottomNav({
                 type="button"
                 aria-current={isActive ? 'page' : undefined}
                 onClick={() => handleSelect(tab.id)}
-                className={`min-w-[52px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
+                className={`min-w-[48px] min-h-[40px] flex flex-col items-center justify-center gap-0.5 transition-colors cursor-pointer ${
                   isActive
                     ? 'text-primary font-title-sm'
                     : 'text-on-surface-variant hover:text-primary'
                 }`}
               >
-                <span className="material-symbols-outlined text-[22px]">
+                <span className="material-symbols-outlined text-[20px]">
                   {tab.mobileIcon}
                 </span>
-                <span className="font-label-sm text-label-sm">
+                <span className="font-label-sm text-[11px]">
                   {tab.label}
                 </span>
               </button>
