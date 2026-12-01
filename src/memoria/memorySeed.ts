@@ -1,0 +1,208 @@
+import type { DiaryEntry, MemoryEdge, MemoryGraphState, MemoryNode } from './types';
+
+const EXPLORER_ID = 'coco-explorer-01';
+const BASE_ISO = '2026-12-01T09:42:00.000Z';
+
+export const INITIAL_MEMORY_NODES: MemoryNode[] = [
+  {
+    id: 'node-place-riacho',
+    explorerId: EXPLORER_ID,
+    type: 'place',
+    title: 'Riacho Poligonal',
+    summary: 'Margem dos vagalumes com pedras úmidas e correnteza rasa.',
+    timestampLabel: 'Dia 14',
+    importance: 0.9,
+    tags: ['bioma', 'água', 'vagalumes'],
+    metadata: { x: -0.5, y: 0.1, z: 3.4 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-place-ponte',
+    explorerId: EXPLORER_ID,
+    type: 'place',
+    title: 'Ponte do Riacho Cristalino',
+    summary: 'Ponte artesanal de madeira sobre o riacho do bosque.',
+    timestampLabel: 'Dia 14',
+    importance: 0.75,
+    tags: ['estrutura', 'madeira', 'travessia'],
+    metadata: { x: 1.2, y: 0.6, z: 0.4 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-place-cabana',
+    explorerId: EXPLORER_ID,
+    type: 'place',
+    title: 'Cabana dos Troncos',
+    summary: 'Cabana aconchegante de descanso junto às árvores de pinheiro.',
+    timestampLabel: 'Dia 14',
+    importance: 0.85,
+    tags: ['abrigo', 'descanso'],
+    metadata: { x: -6.5, y: 1.2, z: -4.8 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-obs-vagalume',
+    explorerId: EXPLORER_ID,
+    type: 'observation',
+    title: 'Observação dos Vagalumes',
+    summary:
+      'Parou sobre a pedra do riacho e estendeu a patinha em direção a um vagalume brilhante.',
+    timestampLabel: '09:48',
+    importance: 0.92,
+    tags: ['descoberta-3d', 'vagalumes', 'curiosidade'],
+    metadata: { curiosityAtEvent: 92 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-beh-reflexo',
+    explorerId: EXPLORER_ID,
+    type: 'behavior',
+    title: 'Reflexo na Ponte de Madeira',
+    summary:
+      'Subiu na ponte de madeira e observou seu reflexo facetado na correnteza.',
+    timestampLabel: '09:35',
+    importance: 0.78,
+    tags: ['exploração', 'reflexo'],
+    metadata: { energyAtEvent: 76 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-col-sementes',
+    explorerId: EXPLORER_ID,
+    type: 'collection',
+    title: 'Coleta Silvestre perto da Cabana',
+    summary:
+      'Recolheu duas sementes de faia perto da cabana e escondeu na fenda da rocha.',
+    timestampLabel: '08:50',
+    importance: 0.7,
+    tags: ['coleta', 'sementes'],
+    metadata: { quantity: 2 },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-thought-luzinhas',
+    explorerId: EXPLORER_ID,
+    type: 'thought',
+    title: 'Hipótese das Luzinhas na Água',
+    summary:
+      'As luzinhas douradas dançam na água... será que elas têm frio quando pousam na pedra molhada?',
+    timestampLabel: 'há 2 min',
+    importance: 0.88,
+    tags: ['pensamento-ativo', 'vagalumes'],
+    metadata: { encouraged: false },
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'node-item-cristal',
+    explorerId: EXPLORER_ID,
+    type: 'item',
+    title: 'Cristal de Rio',
+    summary: 'Relíquia mineral encontrada na margem do Riacho Poligonal.',
+    timestampLabel: 'Dia 14',
+    importance: 0.95,
+    tags: ['relíquia', 'inventário'],
+    metadata: { rarity: 'Relíquia' },
+    createdAt: BASE_ISO,
+  },
+];
+
+export const INITIAL_MEMORY_EDGES: MemoryEdge[] = [
+  {
+    id: 'edge-1',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-obs-vagalume',
+    targetId: 'node-place-riacho',
+    relation: 'OBSERVED_AT',
+    weight: 0.95,
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'edge-2',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-obs-vagalume',
+    targetId: 'node-thought-luzinhas',
+    relation: 'TRIGGERED_THOUGHT',
+    weight: 0.9,
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'edge-3',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-beh-reflexo',
+    targetId: 'node-place-ponte',
+    relation: 'OBSERVED_AT',
+    weight: 0.8,
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'edge-4',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-col-sementes',
+    targetId: 'node-place-cabana',
+    relation: 'COLLECTED_AT',
+    weight: 0.75,
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'edge-5',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-item-cristal',
+    targetId: 'node-place-riacho',
+    relation: 'COLLECTED_AT',
+    weight: 0.95,
+    createdAt: BASE_ISO,
+  },
+  {
+    id: 'edge-6',
+    explorerId: EXPLORER_ID,
+    sourceId: 'node-thought-luzinhas',
+    targetId: 'node-item-cristal',
+    relation: 'ASSOCIATED_WITH',
+    weight: 0.7,
+    createdAt: BASE_ISO,
+  },
+];
+
+export const INITIAL_DIARY_ENTRIES: DiaryEntry[] = [
+  {
+    id: 'diary-0948',
+    timeLabel: '09:48',
+    category: 'Observação',
+    badgeLabel: 'Descoberta 3D',
+    badgeTone: 'primary',
+    icon: 'visibility',
+    description:
+      'Parou sobre a pedra do riacho e estendeu a patinha em direção a um vagalume brilhante.',
+    linkedNodeId: 'node-obs-vagalume',
+  },
+  {
+    id: 'diary-0935',
+    timeLabel: '09:35',
+    category: 'Comportamento',
+    badgeLabel: 'Exploração',
+    badgeTone: 'secondary',
+    icon: 'footprint',
+    description:
+      'Subiu na ponte de madeira e observou seu reflexo facetado na correnteza.',
+    linkedNodeId: 'node-beh-reflexo',
+  },
+  {
+    id: 'diary-0850',
+    timeLabel: '08:50',
+    category: 'Coleta Silvestre',
+    badgeLabel: 'Coleta',
+    badgeTone: 'tertiary',
+    icon: 'spa',
+    description:
+      'Recolheu duas sementes de faia perto da cabana e escondeu na fenda da rocha.',
+    linkedNodeId: 'node-col-sementes',
+  },
+];
+
+export const INITIAL_MEMORY_GRAPH_STATE: MemoryGraphState = {
+  storageMode: 'local-in-memory',
+  supabaseConnected: false,
+  nodes: INITIAL_MEMORY_NODES,
+  edges: INITIAL_MEMORY_EDGES,
+  diaryEntries: INITIAL_DIARY_ENTRIES,
+};
