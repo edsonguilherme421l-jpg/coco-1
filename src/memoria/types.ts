@@ -1,3 +1,8 @@
+/**
+ * Tipos de nó. Os 7 originais seguem válidos (compatibilidade total).
+ * Os extras espelham exatamente o CHECK da tabela `memory_nodes` no Supabase
+ * (ver supabase/migrations/0001_coco_memory.sql). Nada foi removido.
+ */
 export type MemoryNodeType =
   | 'place'
   | 'observation'
@@ -5,14 +10,40 @@ export type MemoryNodeType =
   | 'collection'
   | 'thought'
   | 'item'
-  | 'moment';
+  | 'moment'
+  // extras permitidos pelo esquema persistido (ETAPA 2B.2)
+  | 'experience'
+  | 'object'
+  | 'question'
+  | 'discovery'
+  | 'knowledge'
+  | 'hypothesis'
+  | 'conversation'
+  | 'drawing'
+  | 'notebook'
+  | 'interest'
+  | 'curiosity'
+  | 'goal'
+  | 'investigation';
 
+/**
+ * Tipos de relação. Os 5 originais seguem válidos.
+ * Os extras espelham o CHECK da tabela `memory_edges`. Nada foi removido.
+ */
 export type MemoryEdgeRelation =
   | 'OBSERVED_AT'
   | 'TRIGGERED_THOUGHT'
   | 'COLLECTED_AT'
   | 'INSPIRED_BY'
-  | 'ASSOCIATED_WITH';
+  | 'ASSOCIATED_WITH'
+  // extras permitidos pelo esquema persistido (ETAPA 2B.2)
+  | 'FOUND'
+  | 'LEARNED'
+  | 'ASKED'
+  | 'INVESTIGATED'
+  | 'RELATED'
+  | 'DISCOVERED_FROM'
+  | 'SOURCE';
 
 export interface MemoryNode {
   id: string;
@@ -49,8 +80,10 @@ export interface DiaryEntry {
 }
 
 export interface MemoryGraphState {
-  storageMode: 'local-in-memory';
-  supabaseConnected: false;
+  /** `local-in-memory` (padrão atual) ou `supabase` (persistência conectada). */
+  storageMode: 'local-in-memory' | 'supabase';
+  /** `false` hoje na memória local; pode ser `true` quando o adaptador Supabase está ativo. */
+  supabaseConnected: boolean;
   nodes: MemoryNode[];
   edges: MemoryEdge[];
   diaryEntries: DiaryEntry[];

@@ -1,0 +1,21 @@
+# Dependências
+node_modules
+
+# Build
+dist
+*.tsbuildinfo
+coverage
+
+# Variáveis de ambiente / segredos (NUNCA commitar)
+.env
+.env.local
+.env.*.local
+# qualquer variante .env.* (ex.: .env.production, .env.development, .env.staging)
+.env.*
+# exceção: template sem credenciais reais permanece versionável
+!.env.example
+# .env.example permanece versionável (sem credenciais reais)
+
+# SO
+.DS_Store
+Thumbs.db

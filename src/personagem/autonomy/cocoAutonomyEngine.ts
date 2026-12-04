@@ -18,6 +18,7 @@ import type {
   WorldInterestTarget,
   WorldPoint2D,
 } from './types';
+import type { CocoMind } from '../mind/CocoMind';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -59,6 +60,13 @@ export interface CocoAutonomyEngineOptions {
     resolvedThought: string | null,
   ) => void;
   seed?: number;
+  /**
+   * Mente própria do Coco (ETAPA 1). Opcional.
+   * Sem ela, o comportamento é IDÊNTICO ao anterior. Com ela, a mente
+   * recebe eventos (vira experiências) e informa levemente e limitada a
+   * decisão; NÃO altera navegação, pathfinding nem mapa.
+   */
+  mind?: CocoMind;
 }
 
 export class CocoAutonomyEngine {
@@ -69,6 +77,8 @@ export class CocoAutonomyEngine {
     event: CocoAutonomyEvent,
     resolvedThought: string | null,
   ) => void;
+  /** Mente própria (opcional). */
+  private readonly mind?: CocoMind;
   private readonly rng: () => number;
 
   private x: number;
@@ -115,6 +125,7 @@ export class CocoAutonomyEngine {
     this.cognitiveAdvisor = options.cognitiveAdvisor;
     this.telemetryPersistence = options.telemetryPersistence;
     this.onMilestoneEvent = options.onMilestoneEvent;
+    this.mind = options.mind;
     this.rng = createSeededRng(options.seed ?? 20261202);
 
     this.x = options.initialPosition?.x ?? -2.4;
@@ -127,6 +138,11 @@ export class CocoAutonomyEngine {
     this.attentionPercent = options.initialVitals?.attentionPercent ?? 92;
 
     this.progressCheckOrigin = { x: this.x, z: this.z };
+  }
+
+  /** Mente própria conectada (ETAPA 1), se houver. */
+  public getMind(): CocoMind | undefined {
+    return this.mind;
   }
 
   public getSnapshot(): CocoAutonomySnapshot {
@@ -193,6 +209,17 @@ export class CocoAutonomyEngine {
     const targetGroundY = getWalkableSurfaceY(this.x, this.z);
     const yFactor = 1 - Math.exp(-14 * dt);
     this.y += (targetGroundY - this.y) * yFactor;
+
+    // Mente própria (ETAPA 1): evolução temporal passiva + espelhar vitais.
+    // Não altera navegação; só mantém o estado mental coerente.
+    if (this.mind) {
+      this.mind.tick(dt);
+      this.mind.syncFromEngineVitals({
+        energyPercent: this.energyPercent,
+        curiosityPercent: this.curiosityPercent,
+        attentionPercent: this.attentionPercent,
+      });
+    }
 
     return this.getSnapshot();
   }
@@ -507,10 +534,12 @@ export class CocoAutonomyEngine {
 
     this.resumingPreviousDestination = false;
 
-    // Alternar para descanso quando energia baixa ou após ciclos de exploração
+    // Alternar para descanso quando energia baixa ou após ciclos de exploração.
+    // A mente pode PRIORIZAR descanso (restPriority ~1 sem mente; com mente, leve e limitado).
+    const restPriority = clamp(this.mind?.getAutonomyInfluence().restPriority ?? 1, 0.6, 1.4);
     const shouldRest =
-      this.energyPercent <= 34 ||
-      (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 && this.rng() < 0.72);
+      this.energyPercent <= 34 * restPriority ||
+      (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72);
 
     if (shouldRest) {
       this.enterRestingState();
@@ -565,9 +594,13 @@ export class CocoAutonomyEngine {
     this.resumingPreviousDestination = false;
     this.lookAtWorldPoint = null;
 
-    // ~55% chance de visitar um objeto/marco interessante; ~45% ponto aleatório válido
+    // ~55% chance de visitar um objeto/marco interessante; ~45% ponto aleatório válido.
+    // Um Coco mais curioso/interessado (mente) pode aumentar levemente essa chance
+    // (interestBias ~1 sem mente; limitado). Não altera rota/pathfinding.
+    const interestBias = clamp(this.mind?.getAutonomyInfluence().interestBias ?? 1, 0.5, 1.5);
+    const pickInterestChance = clamp(0.56 * interestBias, 0.25, 0.85);
     const pickInterest =
-      this.navMap.interestTargets.length > 0 && this.rng() < 0.56;
+      this.navMap.interestTargets.length > 0 && this.rng() < pickInterestChance;
 
     if (pickInterest) {
       const target = this.pickInterestTarget();
@@ -689,5 +722,12 @@ export class CocoAutonomyEngine {
       defaultThoughtQuote ??
       null;
     this.onMilestoneEvent?.(event, resolvedThought);
+
+    // Mente própria (ETAPA 1): transforma eventos da autonomia em experiências locais.
+    // Não substitui a autonomia nem telemetria; não faz rede/IA.
+    if (this.mind) {
+      this.mind.ingestAutonomyEvent(event);
+      this.mind.syncAutonomyVitals(event);
+    }
   }
 }

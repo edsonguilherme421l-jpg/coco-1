@@ -17,6 +17,11 @@ import { getTerrainHeight } from './terrain/terrainMath';
 import { WorldNavigationMap } from './navigation/worldNavigation';
 import { CocoAutonomyEngine } from '../personagem/autonomy/cocoAutonomyEngine';
 import {
+  CocoMindPersistence,
+  PersistentCocoMind,
+} from '../personagem/mind/cocoMindPersistence';
+import { createSupabaseCocoMindRepository } from '../personagem/mind/supabaseMemoryRepository';
+import {
   InMemoryTelemetryPersistence,
   LocalRuleBasedCognitiveAdvisor,
 } from '../servicos/aiMemoryHooks';
@@ -163,28 +168,16 @@ export function WorldCanvas3D({
     const navigationMap = new WorldNavigationMap(nature.getNavigationLayout());
     const cognitiveAdvisor = new LocalRuleBasedCognitiveAdvisor();
     const telemetryPersistence = new InMemoryTelemetryPersistence();
-    const autonomyEngine = new CocoAutonomyEngine({
-      navigationMap,
-      cognitiveAdvisor,
-      telemetryPersistence,
-      initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
-      initialVitals: {
-        curiosityPercent: explorer.vitals.curiosityPercent,
-        energyPercent: explorer.vitals.energyPercent,
-        attentionPercent: explorer.vitals.attentionPercent,
-      },
-      onMilestoneEvent: (_event, resolvedThought) => {
-        const snap = autonomyEngine.getSnapshot();
-        syncAutonomyStateRef.current({
-          behaviorState: snap.behaviorState,
-          behaviorLabel: snap.behaviorLabel,
-          currentActionText: snap.currentActionText,
-          zoneLabel: snap.zoneLabel,
-          vitals: snap.vitals,
-          thoughtQuote: resolvedThought,
-        });
-      },
+    // Mente própria do Coco (ETAPA 1) + persistência opcional Supabase (ETAPA 2B.2).
+    // NÃO bloqueia a inicialização do mundo 3D; sem Supabase/autenticação, segue 100% local;
+    // NÃO substitui o sistema de autonomia. Salvamento com controle de frequência; sem gravação por frame.
+    const cocoMind = new PersistentCocoMind();
+    const mindPersistence = new CocoMindPersistence(cocoMind, {
+      repositoryFactory: () => createSupabaseCocoMindRepository(),
     });
+    cocoMind.setPersistence(mindPersistence);
+    // Autonomia só é construída/executada DEPOIS de `mindPersistence.ready`.
+    let autonomyEngine: CocoAutonomyEngine | null = null;
 
     const extrasGroup = new THREE.Group();
     extrasGroup.name = 'ObjetosGlbDoBosque';
@@ -455,6 +448,9 @@ export function WorldCanvas3D({
     function tick() {
       if (isDisposed) return;
 
+      const engine = autonomyEngine;
+      if (!engine) return; // nenhum tick antes de `mindPersistence.ready` + construção
+
       const realDelta = Math.min(clock.getDelta(), 0.08);
       const {
         isPaused: paused,
@@ -473,12 +469,12 @@ export function WorldCanvas3D({
         phase,
         filter,
       );
-      let cocoPose = autonomyEngine.getSnapshot();
+      let cocoPose = engine.getSnapshot();
       if (!paused) {
         terrainAndRiver.update(simElapsed);
         nature.update(simElapsed);
         robotMixer?.update(worldDelta);
-        cocoPose = autonomyEngine.step(worldDelta);
+        cocoPose = engine.step(worldDelta);
 
         vitalsSyncAccumulator += realDelta;
         if (vitalsSyncAccumulator >= 1.1) {
@@ -512,10 +508,49 @@ export function WorldCanvas3D({
       }
     }
 
-    tick();
+    // Correção: não iniciar autonomia/tick antes da mente restaurada.
+    // `ready` nunca rejeita; falhas/timeout/offline caem em memória local e a autonomia segue após `ready`.
+    async function startAutonomyAfterMindReady(): Promise<void> {
+      try {
+        await mindPersistence.ready;
+      } catch {
+        /* `ready` nunca rejeita; fallback local preservado */
+      }
+      if (isDisposed || autonomyEngine) return; // evita duplicação/loop e atualização após desmontagem
+
+      autonomyEngine = new CocoAutonomyEngine({
+        navigationMap,
+        cognitiveAdvisor,
+        telemetryPersistence,
+        mind: cocoMind,
+        initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
+        initialVitals: {
+          curiosityPercent: explorer.vitals.curiosityPercent,
+          energyPercent: explorer.vitals.energyPercent,
+          attentionPercent: explorer.vitals.attentionPercent,
+        },
+        onMilestoneEvent: (_event, resolvedThought) => {
+          const snap = autonomyEngine?.getSnapshot();
+          if (!snap) return;
+          syncAutonomyStateRef.current({
+            behaviorState: snap.behaviorState,
+            behaviorLabel: snap.behaviorLabel,
+            currentActionText: snap.currentActionText,
+            zoneLabel: snap.zoneLabel,
+            vitals: snap.vitals,
+            thoughtQuote: resolvedThought,
+          });
+        },
+      });
+
+      tick();
+    }
+
+    void startAutonomyAfterMindReady();
 
     return () => {
       isDisposed = true;
+      mindPersistence.dispose(); // best-effort; flush pendente sem travar
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       unregisterSnapshot();

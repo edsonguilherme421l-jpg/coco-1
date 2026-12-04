@@ -3,6 +3,8 @@ import type { AppTabId } from './types/navigation';
 import { SimulationProvider } from './simulacao/SimulationContext';
 import { AppHeader } from './interface/layout/AppHeader';
 import { MobileBottomNav } from './interface/layout/MobileBottomNav';
+import { AuthProvider } from './interface/auth/AuthProvider';
+import { AuthGate } from './interface/auth/AuthGate';
 import { MundoView } from './interface/views/MundoView';
 import { DiarioView } from './interface/views/DiarioView';
 import { MemoriaView } from './interface/views/MemoriaView';
@@ -42,9 +44,13 @@ function AppShell() {
 
 export function App() {
   return (
-    <SimulationProvider>
-      <AppShell />
-    </SimulationProvider>
+    <AuthProvider>
+      <AuthGate>
+        <SimulationProvider>
+          <AppShell />
+        </SimulationProvider>
+      </AuthGate>
+    </AuthProvider>
   );
 }
 
