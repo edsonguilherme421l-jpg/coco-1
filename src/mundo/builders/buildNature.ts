@@ -8,6 +8,7 @@ import {
 import {
   getClearingFactor,
   getPathFactor,
+  getRiverCenterX,
   getRiverDistance,
   getRiverHalfWidth,
   getTerrainHeight,
@@ -17,6 +18,20 @@ import type {
   CircleObstacle,
   WorldPoint2D,
 } from '../../personagem/autonomy/types';
+
+const BRIDGE_Z = 0.4;
+const BRIDGE_X = getRiverCenterX(BRIDGE_Z);
+const BRIDGE_COS = Math.cos(0.22);
+const BRIDGE_SIN = Math.sin(0.22);
+
+function isBlockingBridgeApproach(x: number, z: number, minCenterRadius: number): boolean {
+  const dx = x - BRIDGE_X;
+  const dz = z - BRIDGE_Z;
+  if (Math.hypot(dx, dz) < minCenterRadius) return true;
+  const lx = dx * BRIDGE_COS - dz * BRIDGE_SIN;
+  const lz = dx * BRIDGE_SIN + dz * BRIDGE_COS;
+  return Math.abs(lx) < 7.2 && Math.abs(lz) < 1.85;
+}
 
 export interface NatureLayoutData {
   obstacles: CircleObstacle[];
@@ -58,8 +73,8 @@ function isClearForVegetation(x: number, z: number): boolean {
   // Evitar a cabana (-6.5, -4.8)
   if (Math.hypot(x + 6.5, z + 4.8) < 4.2) return false;
 
-  // Evitar a ponte (0.6, 0.4)
-  if (Math.hypot(x - 0.6, z - 0.4) < 3.4) return false;
+  // Evitar a ponte e suas cabeceiras/entradas oeste e leste
+  if (isBlockingBridgeApproach(x, z, 3.6)) return false;
 
   // Evitar rocha do Coco (-2.4, 2.1)
   if (Math.hypot(x + 2.4, z - 2.1) < 1.8) return false;
@@ -125,7 +140,7 @@ function sampleRingPositions(
       const riverHalfW = getRiverHalfWidth(z);
       if (riverDist < riverHalfW + riverOffset) continue;
       if (Math.hypot(x + 6.5, z + 4.8) < 4.4) continue;
-      if (Math.hypot(x - 0.6, z - 0.4) < 4.5) continue;
+      if (isBlockingBridgeApproach(x, z, 4.5)) continue;
       if (Math.hypot(x + 2.4, z - 2.1) < 1.8) continue;
       if (getPathFactor(x, z) > 0.35) continue;
     } else if (!isClearForVegetation(x, z)) {

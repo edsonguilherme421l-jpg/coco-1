@@ -20,6 +20,10 @@ import {
   CocoMindPersistence,
   PersistentCocoMind,
 } from '../personagem/mind/cocoMindPersistence';
+import {
+  CocoCognitiveEngine,
+  GeminiIntelligenceAdapter,
+} from '../personagem/cognitive';
 import { createSupabaseCocoMindRepository } from '../personagem/mind/supabaseMemoryRepository';
 import {
   InMemoryTelemetryPersistence,
@@ -51,6 +55,7 @@ interface WorldCanvas3DProps {
   fullScreen?: boolean;
   detailsOpen?: boolean;
   onToggleDetails?: () => void;
+  hideCornerHud?: boolean;
 }
 
 /**
@@ -61,10 +66,16 @@ export function WorldCanvas3D({
   fullScreen = false,
   detailsOpen = false,
   onToggleDetails,
+  hideCornerHud = false,
 }: WorldCanvas3DProps) {
   const {
     state,
     selectedPoi,
+    localGraphRepository,
+    registerThoughtEncouragedHandler,
+    registerCognitiveBridge,
+    getSessionRuntime,
+    saveSessionRuntime,
     togglePaused,
     toggleCircadianPhase,
     setCameraMode,
@@ -123,6 +134,21 @@ export function WorldCanvas3D({
   const syncAutonomyStateRef = useRef(syncAutonomyState);
   syncAutonomyStateRef.current = syncAutonomyState;
 
+  const localGraphRepositoryRef = useRef(localGraphRepository);
+  localGraphRepositoryRef.current = localGraphRepository;
+
+  const registerThoughtEncouragedRef = useRef(registerThoughtEncouragedHandler);
+  registerThoughtEncouragedRef.current = registerThoughtEncouragedHandler;
+
+  const registerCognitiveBridgeRef = useRef(registerCognitiveBridge);
+  registerCognitiveBridgeRef.current = registerCognitiveBridge;
+
+  const getSessionRuntimeRef = useRef(getSessionRuntime);
+  getSessionRuntimeRef.current = getSessionRuntime;
+
+  const saveSessionRuntimeRef = useRef(saveSessionRuntime);
+  saveSessionRuntimeRef.current = saveSessionRuntime;
+
   useEffect(() => {
     const mountEl = canvasMountRef.current;
     const overlayEl = containerRef.current;
@@ -147,7 +173,7 @@ export function WorldCanvas3D({
     );
     renderer.setSize(width, height);
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -176,8 +202,9 @@ export function WorldCanvas3D({
       repositoryFactory: () => createSupabaseCocoMindRepository(),
     });
     cocoMind.setPersistence(mindPersistence);
-    // Autonomia só é construída/executada DEPOIS de `mindPersistence.ready`.
+    // Autonomia e motor cognitivo só são construídos/executados DEPOIS de `mindPersistence.ready`.
     let autonomyEngine: CocoAutonomyEngine | null = null;
+    let cognitiveEngine: CocoCognitiveEngine | null = null;
 
     const extrasGroup = new THREE.Group();
     extrasGroup.name = 'ObjetosGlbDoBosque';
@@ -373,7 +400,8 @@ export function WorldCanvas3D({
     }
 
     // Loop de simulação e projeção 3D -> 2D sem alocações por frame
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
     let simElapsed = 0;
     let vitalsSyncAccumulator = 0;
     let frameId = 0;
@@ -445,13 +473,14 @@ export function WorldCanvas3D({
       }
     }
 
-    function tick() {
+    function tick(timestamp?: number) {
       if (isDisposed) return;
 
       const engine = autonomyEngine;
       if (!engine) return; // nenhum tick antes de `mindPersistence.ready` + construção
 
-      const realDelta = Math.min(clock.getDelta(), 0.08);
+      timer.update(timestamp);
+      const realDelta = Math.min(timer.getDelta(), 0.08);
       const {
         isPaused: paused,
         speed: simSpeed,
@@ -470,11 +499,31 @@ export function WorldCanvas3D({
         filter,
       );
       let cocoPose = engine.getSnapshot();
-      if (!paused) {
+      if (paused) {
+        if (cognitiveEngine && !cognitiveEngine.isPaused()) {
+          cognitiveEngine.pause();
+        }
+      } else {
+        if (cognitiveEngine && cognitiveEngine.isPaused()) {
+          cognitiveEngine.resume();
+        }
         terrainAndRiver.update(simElapsed);
         nature.update(simElapsed);
         robotMixer?.update(worldDelta);
         cocoPose = engine.step(worldDelta);
+
+        if (cognitiveEngine) {
+          void cognitiveEngine.tick(worldDelta, {
+            behaviorState: cocoPose.behaviorState,
+            isResting: cocoPose.behaviorState === 'resting',
+            zoneLabel: cocoPose.zoneLabel,
+            currentTargetId: cocoPose.currentTargetId,
+            currentTargetLabel: cocoPose.currentTargetLabel,
+            energyPercent: cocoPose.vitals.energyPercent,
+            curiosityPercent: cocoPose.vitals.curiosityPercent,
+            attentionPercent: cocoPose.vitals.attentionPercent,
+          });
+        }
 
         vitalsSyncAccumulator += realDelta;
         if (vitalsSyncAccumulator >= 1.1) {
@@ -518,11 +567,129 @@ export function WorldCanvas3D({
       }
       if (isDisposed || autonomyEngine) return; // evita duplicação/loop e atualização após desmontagem
 
+      const activeRepo = mindPersistence.getRepository();
+      const activeMemoryRepo = activeRepo ?? localGraphRepositoryRef.current;
+      const cachedRuntime = getSessionRuntimeRef.current();
+      if (!activeRepo && cachedRuntime.mindState) {
+        cocoMind.restoreState(cachedRuntime.mindState);
+      }
+
+      const notebookPort =
+        activeRepo && 'record' in activeRepo && typeof (activeRepo as { record?: unknown }).record === 'function'
+          ? (activeRepo as import('../personagem/mind/ports').CocoNotebookPort)
+          : undefined;
+
+      cognitiveEngine = new CocoCognitiveEngine({
+        mind: cocoMind,
+        memoryRepository: activeMemoryRepo,
+        intelligencePort: new GeminiIntelligenceAdapter(),
+        notebookPort,
+        onActivityChanged: (activity) => {
+          if (isDisposed || !autonomyEngine) return;
+          const snap = autonomyEngine.getSnapshot();
+          syncAutonomyStateRef.current({
+            behaviorState: snap.behaviorState,
+            behaviorLabel: snap.behaviorLabel,
+            currentActionText: snap.currentActionText,
+            zoneLabel: snap.zoneLabel,
+            vitals: snap.vitals,
+            cognitiveActivity: activity,
+          });
+        },
+        onThoughtGenerated: (thought) => {
+          if (isDisposed || !autonomyEngine || !cognitiveEngine) return;
+          const snap = autonomyEngine.getSnapshot();
+          const mindSnap = cocoMind.getState();
+          syncAutonomyStateRef.current({
+            behaviorState: snap.behaviorState,
+            behaviorLabel: snap.behaviorLabel,
+            currentActionText: snap.currentActionText,
+            zoneLabel: snap.zoneLabel,
+            vitals: snap.vitals,
+            thoughtQuote: thought.text,
+            memoryGraph: activeMemoryRepo.getState(),
+            researchNotes: cocoMind.getResearchNotes(),
+            recentThoughts: cognitiveEngine.getRecentThoughts(),
+            activeGoals: mindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
+            activeInvestigations: mindSnap.interests.investigations.filter(
+              (inv) => inv.status === 'active' || inv.status === 'paused',
+            ),
+            cognitiveActivity: cognitiveEngine.getLiveActivity(),
+            memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+          });
+        },
+        onCycleCompleted: (cycleResult) => {
+          if (isDisposed || !autonomyEngine) return;
+          if (!activeRepo && cognitiveEngine) {
+            saveSessionRuntimeRef.current({
+              mindState: cocoMind.getState(),
+              cognitiveState: cognitiveEngine.exportState(),
+            });
+          }
+          const hasGraphOrMindChange =
+            (cycleResult.createdResearchNoteIds?.length ?? 0) > 0 ||
+            (cycleResult.updatedResearchNoteIds?.length ?? 0) > 0 ||
+            (cycleResult.concludedResearchNoteIds?.length ?? 0) > 0 ||
+            (cycleResult.reopenedResearchNoteIds?.length ?? 0) > 0 ||
+            cycleResult.recordedMemoryNodeIds.length > 0 ||
+            (cycleResult.updatedMemoryNodeIds?.length ?? 0) > 0 ||
+            (cycleResult.createdEdgeIds?.length ?? 0) > 0 ||
+            (cycleResult.recalledNodeIds?.length ?? 0) > 0 ||
+            cycleResult.completedInvestigationIds.length > 0;
+          if (hasGraphOrMindChange && cognitiveEngine) {
+            const snap = autonomyEngine.getSnapshot();
+            const mindSnap = cocoMind.getState();
+            syncAutonomyStateRef.current({
+              behaviorState: snap.behaviorState,
+              behaviorLabel: snap.behaviorLabel,
+              currentActionText: snap.currentActionText,
+              zoneLabel: snap.zoneLabel,
+              vitals: snap.vitals,
+              memoryGraph: activeMemoryRepo.getState(),
+              researchNotes: cocoMind.getResearchNotes(),
+              recentThoughts: cognitiveEngine.getRecentThoughts(),
+              activeGoals: mindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
+              activeInvestigations: mindSnap.interests.investigations.filter(
+                (inv) => inv.status === 'active' || inv.status === 'paused',
+              ),
+              cognitiveActivity: cognitiveEngine.getLiveActivity(),
+              memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+              graphPulse: {
+                atMs: Date.now(),
+                recalledNodeIds: cycleResult.recalledNodeIds ?? [],
+                createdNodeIds: cycleResult.recordedMemoryNodeIds,
+                updatedNodeIds: cycleResult.updatedMemoryNodeIds ?? [],
+                createdEdgeIds: cycleResult.createdEdgeIds ?? [],
+              },
+            });
+          }
+        },
+      });
+      if (cachedRuntime.cognitiveState) {
+        cognitiveEngine.restoreState(cachedRuntime.cognitiveState);
+      }
+
+      registerCognitiveBridgeRef.current({
+        discuss: async (input) => cognitiveEngine!.discussWithPlayer(input),
+        studyNote: async (noteId) => cognitiveEngine!.studyResearchNote(noteId),
+      });
+
+      registerThoughtEncouragedRef.current((quote) => {
+        if (isDisposed || !cognitiveEngine) return;
+        cognitiveEngine.perceiveConversation({
+          topic: cognitiveEngine.getActiveIntention()?.topicHint ?? 'Bosque dos Vagalumes',
+          summary: `O observador incentivou meu pensamento atual: "${quote}".`,
+          speaker: 'Observador',
+          importance: 70,
+        });
+      });
+
       autonomyEngine = new CocoAutonomyEngine({
         navigationMap,
         cognitiveAdvisor,
         telemetryPersistence,
         mind: cocoMind,
+        cognitiveBridge: cognitiveEngine,
         initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
         initialVitals: {
           curiosityPercent: explorer.vitals.curiosityPercent,
@@ -539,20 +706,65 @@ export function WorldCanvas3D({
             zoneLabel: snap.zoneLabel,
             vitals: snap.vitals,
             thoughtQuote: resolvedThought,
+            memoryGraph: activeMemoryRepo.getState(),
           });
         },
       });
 
+      // Sincroniza grafo restaurado (local ou Supabase) e dispara 1º ciclo cognitivo imediatamente
+      const initialSnap = autonomyEngine.getSnapshot();
+      const initialMindSnap = cocoMind.getState();
+      syncAutonomyStateRef.current({
+        behaviorState: initialSnap.behaviorState,
+        behaviorLabel: initialSnap.behaviorLabel,
+        currentActionText: initialSnap.currentActionText,
+        zoneLabel: initialSnap.zoneLabel,
+        vitals: initialSnap.vitals,
+        memoryGraph: activeMemoryRepo.getState(),
+        researchNotes: cocoMind.getResearchNotes(),
+        recentThoughts: cognitiveEngine.getRecentThoughts(),
+        activeGoals: initialMindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
+        activeInvestigations: initialMindSnap.interests.investigations.filter(
+          (inv) => inv.status === 'active' || inv.status === 'paused',
+        ),
+        cognitiveActivity: cognitiveEngine.getLiveActivity(),
+        memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+      });
+      void cognitiveEngine.runCycle({ kind: 'light', trigger: 'resumption' });
+
       tick();
     }
+
+    const handlePageHide = () => {
+      if (cognitiveEngine && !mindPersistence.getRepository()) {
+        saveSessionRuntimeRef.current({
+          mindState: cocoMind.getState(),
+          cognitiveState: cognitiveEngine.exportState(),
+        });
+      }
+    };
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
 
     void startAutonomyAfterMindReady();
 
     return () => {
       isDisposed = true;
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+      if (cognitiveEngine && !mindPersistence.getRepository()) {
+        saveSessionRuntimeRef.current({
+          mindState: cocoMind.getState(),
+          cognitiveState: cognitiveEngine.exportState(),
+        });
+      }
+      registerThoughtEncouragedRef.current(null);
+      registerCognitiveBridgeRef.current(null);
+      cognitiveEngine?.pause();
       mindPersistence.dispose(); // best-effort; flush pendente sem travar
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      timer.dispose();
       unregisterSnapshot();
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener('click', handleCanvasClick);
@@ -630,32 +842,36 @@ export function WorldCanvas3D({
         className="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"
       />
 
-      {/* HUD TOPO ESQUERDA: MÍNIMO DE ESTADO */}
-      <div className="absolute top-3 left-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none">
-        <span
-          className={`inline-block rounded-full h-2 w-2 shrink-0 ${
-            isPaused ? 'bg-outline' : 'bg-primary'
-          }`}
-        />
-        <span className="font-label-sm text-[11px] text-on-surface uppercase tracking-wider">
-          {isPaused ? 'PAUSADO' : 'BOSQUE 3D'}
-        </span>
-        <span className="hidden sm:inline text-outline-variant">•</span>
-        <span className="hidden sm:inline font-label-sm text-[11px] text-on-surface-variant">
-          {circadianPhase === 'night' ? 'Noite' : 'Dia'} {world.dayNumber}
-        </span>
-      </div>
+      {!hideCornerHud && (
+        <>
+          {/* HUD TOPO ESQUERDA: MÍNIMO DE ESTADO */}
+          <div className="absolute top-3 left-3 z-10 flex items-center gap-2 px-2.5 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none">
+            <span
+              className={`inline-block rounded-full h-2 w-2 shrink-0 ${
+                isPaused ? 'bg-outline' : 'bg-primary'
+              }`}
+            />
+            <span className="font-label-sm text-[11px] text-on-surface uppercase tracking-wider">
+              {isPaused ? 'PAUSADO' : 'BOSQUE 3D'}
+            </span>
+            <span className="hidden sm:inline text-outline-variant">•</span>
+            <span className="hidden sm:inline font-label-sm text-[11px] text-on-surface-variant">
+              {circadianPhase === 'night' ? 'Noite' : 'Dia'} {world.dayNumber}
+            </span>
+          </div>
 
-      {/* HUD TOPO DIREITA: VITAIS BÁSICOS */}
-      <div className="hidden sm:flex absolute top-3 right-3 z-10 items-center gap-2.5 px-3 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none font-label-sm text-[11px] text-on-surface-variant">
-        <span className="text-tertiary font-medium">
-          Curiosidade {explorer.vitals.curiosityPercent}%
-        </span>
-        <span className="text-outline-variant">•</span>
-        <span className="text-primary font-medium">
-          Energia {explorer.vitals.energyPercent}%
-        </span>
-      </div>
+          {/* HUD TOPO DIREITA: VITAIS BÁSICOS */}
+          <div className="hidden sm:flex absolute top-3 right-3 z-10 items-center gap-2.5 px-3 py-1 rounded-full bg-surface-container-lowest/90 shadow-sm pointer-events-none font-label-sm text-[11px] text-on-surface-variant">
+            <span className="text-tertiary font-medium">
+              Curiosidade {explorer.vitals.curiosityPercent}%
+            </span>
+            <span className="text-outline-variant">•</span>
+            <span className="text-primary font-medium">
+              Energia {explorer.vitals.energyPercent}%
+            </span>
+          </div>
+        </>
+      )}
 
       {/* PINOS PROJETADOS EM TEMPO REAL DO MUNDO 3D */}
       {world.pointsOfInterest.map((poi) => {
@@ -755,6 +971,7 @@ export function WorldCanvas3D({
       )}
 
       {/* HUD BARRA INFERIOR MINIMALISTA DE JOGO */}
+      {!hideCornerHud && (
       <div className="absolute bottom-3 inset-x-3 z-10 flex items-center justify-between gap-2 pointer-events-none">
         <div className="pointer-events-auto flex items-center gap-1 p-1 rounded-xl bg-surface-container-lowest/92 shadow-md">
           <button
@@ -877,6 +1094,7 @@ export function WorldCanvas3D({
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }

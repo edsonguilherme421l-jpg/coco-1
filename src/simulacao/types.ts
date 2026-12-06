@@ -16,8 +16,27 @@ import type {
   CocoBehaviorState,
   CocoVitalsSnapshot,
 } from '../personagem/autonomy/types';
+import type {
+  CocoGoal,
+  CocoInvestigation,
+  CocoResearchNote,
+} from '../personagem/mind/types';
+import type {
+  CognitiveCycleResult,
+  CognitiveLiveActivity,
+  CognitiveThought,
+  MemoryEvolutionEvent,
+} from '../personagem/cognitive/types';
 
 export type SimulationSpeed = 1 | 2;
+
+export interface GraphPulseWindow {
+  atMs: number;
+  recalledNodeIds: string[];
+  createdNodeIds: string[];
+  updatedNodeIds: string[];
+  createdEdgeIds: string[];
+}
 
 export interface SimulationState {
   isPaused: boolean;
@@ -37,6 +56,15 @@ export interface SimulationState {
   thought: ThoughtBubbleState;
   inventory: InventoryItem[];
   memoryGraph: MemoryGraphState;
+  researchNotes: CocoResearchNote[];
+  recentThoughts: CognitiveThought[];
+  activeGoals: CocoGoal[];
+  activeInvestigations: CocoInvestigation[];
+  cognitiveActivity: CognitiveLiveActivity;
+  memoryEvolutionHistory: MemoryEvolutionEvent[];
+  recentGraphPulse: GraphPulseWindow;
+  notebookBusy: boolean;
+  lastConversationReply: string | null;
 }
 
 export interface AutonomySyncPayload {
@@ -46,11 +74,39 @@ export interface AutonomySyncPayload {
   zoneLabel: string;
   vitals: CocoVitalsSnapshot;
   thoughtQuote?: string | null;
+  memoryGraph?: MemoryGraphState;
+  researchNotes?: CocoResearchNote[];
+  recentThoughts?: CognitiveThought[];
+  activeGoals?: CocoGoal[];
+  activeInvestigations?: CocoInvestigation[];
+  cognitiveActivity?: CognitiveLiveActivity;
+  memoryEvolutionHistory?: MemoryEvolutionEvent[];
+  graphPulse?: GraphPulseWindow;
+}
+
+export interface SessionCognitiveRuntimeCache {
+  mindState?: import('../personagem/mind/types').CocoMindState;
+  cognitiveState?: import('../personagem/cognitive/types').CognitiveEngineSnapshot;
+}
+
+export interface CognitiveNotebookBridge {
+  discuss: (input: {
+    message: string;
+    noteId?: string;
+    topic?: string;
+    contradiction?: boolean;
+  }) => Promise<CognitiveCycleResult>;
+  studyNote: (noteId: string) => Promise<CognitiveCycleResult | null>;
 }
 
 export interface SimulationContextValue {
   state: SimulationState;
   selectedPoi: PointOfInterest | null;
+  localGraphRepository: import('../memoria/memoryRepository').InMemoryGraphRepository;
+  registerThoughtEncouragedHandler: (handler: ((thoughtQuote: string) => void) | null) => void;
+  registerCognitiveBridge: (bridge: CognitiveNotebookBridge | null) => void;
+  getSessionRuntime: () => SessionCognitiveRuntimeCache;
+  saveSessionRuntime: (cache: SessionCognitiveRuntimeCache) => void;
   togglePaused: () => void;
   cycleSpeed: () => void;
   toggleAudio: () => void;
@@ -61,6 +117,13 @@ export interface SimulationContextValue {
   selectPoi: (poiId: string | null) => void;
   selectInventoryItem: (itemId: string | null) => void;
   encourageThought: () => void;
+  askCocoInNotebook: (input: {
+    message: string;
+    noteId?: string;
+    topic?: string;
+    contradiction?: boolean;
+  }) => Promise<CognitiveCycleResult | null>;
+  studyResearchNoteInNotebook: (noteId: string) => Promise<CognitiveCycleResult | null>;
   syncAutonomyState: (payload: AutonomySyncPayload) => void;
   triggerCapturePreview: () => void;
   clearCapturePreview: () => void;

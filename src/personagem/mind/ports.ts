@@ -114,7 +114,7 @@ export interface CocoRobotBridge {
 // Caderninho como registro de pensamentos, perguntas e descobertas (futuro)
 // ----------------------------------------------------------------------------
 
-export type CocoNotebookEntryKind = 'thought' | 'question' | 'discovery';
+export type CocoNotebookEntryKind = 'thought' | 'question' | 'discovery' | 'drawing' | 'note';
 
 export interface CocoNotebookEntry {
   kind: CocoNotebookEntryKind;

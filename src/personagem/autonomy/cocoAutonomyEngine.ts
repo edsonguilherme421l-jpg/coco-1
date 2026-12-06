@@ -1,7 +1,9 @@
 import {
   COCO_BODY_RADIUS,
   WorldNavigationMap,
+  getRiverBankSide,
   getWalkableSurfaceY,
+  isOnBridgeApproachApron,
   isOnBridgeCorridor,
 } from '../../mundo/navigation/worldNavigation';
 import { getRiverCenterX, getRiverHalfWidth } from '../../mundo/terrain/terrainMath';
@@ -19,6 +21,7 @@ import type {
   WorldPoint2D,
 } from './types';
 import type { CocoMind } from '../mind/CocoMind';
+import type { CognitiveAutonomyBridge } from '../cognitive/types';
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
@@ -67,6 +70,12 @@ export interface CocoAutonomyEngineOptions {
    * decisão; NÃO altera navegação, pathfinding nem mapa.
    */
   mind?: CocoMind;
+  /**
+   * Ponte opcional com o motor cognitivo central.
+   * Fornece intenções de alto nível (ex.: foco de interesse ou reflexão) sem
+   * alterar pathfinding, rotas ou desvio físico de obstáculos.
+   */
+  cognitiveBridge?: CognitiveAutonomyBridge;
 }
 
 export class CocoAutonomyEngine {
@@ -79,6 +88,7 @@ export class CocoAutonomyEngine {
   ) => void;
   /** Mente própria (opcional). */
   private readonly mind?: CocoMind;
+  private readonly cognitiveBridge?: CognitiveAutonomyBridge;
   private readonly rng: () => number;
 
   private x: number;
@@ -119,6 +129,12 @@ export class CocoAutonomyEngine {
   private nextMidWalkPauseAt = 10.5;
   private resumingPreviousDestination = false;
   private isLeavingInitialRock = true;
+  private recoveryAttemptsForLeg = 0;
+  private elapsedSec = 0;
+  private lastArrivedTargetId: string | null = null;
+  private lastObservedIntentionId: string | null = null;
+  private appliedMidWalkIntentionId: string | null = null;
+  private readonly blockedTargetUntil = new Map<string, number>();
 
   constructor(options: CocoAutonomyEngineOptions) {
     this.navMap = options.navigationMap;
@@ -126,6 +142,7 @@ export class CocoAutonomyEngine {
     this.telemetryPersistence = options.telemetryPersistence;
     this.onMilestoneEvent = options.onMilestoneEvent;
     this.mind = options.mind;
+    this.cognitiveBridge = options.cognitiveBridge;
     this.rng = createSeededRng(options.seed ?? 20261202);
 
     this.x = options.initialPosition?.x ?? -2.4;
@@ -183,6 +200,7 @@ export class CocoAutonomyEngine {
     }
 
     this.stateTimer += dt;
+    this.elapsedSec += dt;
     if (this.avoidSignLockTimer > 0) {
       this.avoidSignLockTimer = Math.max(0, this.avoidSignLockTimer - dt);
     }
@@ -296,7 +314,7 @@ export class CocoAutonomyEngine {
     const isFinalWaypoint = this.routeIndex === this.currentRoute.length - 1;
     const arrivalRadius = isFinalWaypoint
       ? this.currentTarget?.arrivalRadius ?? 0.62
-      : 0.72;
+      : 0.34;
 
     if (distToWp <= arrivalRadius) {
       if (!isFinalWaypoint) {
@@ -317,6 +335,19 @@ export class CocoAutonomyEngine {
       !isOnBridgeCorridor(this.x, this.z, 1.2) &&
       distToWp > 3.0
     ) {
+      const liveGuidance = this.cognitiveBridge?.getAutonomyGuidance() ?? null;
+      if (
+        liveGuidance &&
+        liveGuidance.preferredTargetId &&
+        liveGuidance.priority >= 68 &&
+        this.appliedMidWalkIntentionId !== liveGuidance.intentionId &&
+        (this.blockedTargetUntil.get(liveGuidance.preferredTargetId) ?? -1) <= this.elapsedSec
+      ) {
+        this.appliedMidWalkIntentionId = liveGuidance.intentionId;
+        this.pickNewDestination();
+        return;
+      }
+
       this.midWalkPauseTimer += dt;
       if (this.midWalkPauseTimer >= this.nextMidWalkPauseAt) {
         this.midWalkPauseTimer = 0;
@@ -331,9 +362,22 @@ export class CocoAutonomyEngine {
     const goalDirX = dxToWp / distToWp;
     const goalDirZ = dzToWp / distToWp;
 
+    const nearBridgeExitTarget =
+      Math.hypot(
+        activeWaypoint.x - this.navMap.bridgeWestApproach.x,
+        activeWaypoint.z - this.navMap.bridgeWestApproach.z,
+      ) < 0.4 ||
+      Math.hypot(
+        activeWaypoint.x - this.navMap.bridgeEastApproach.x,
+        activeWaypoint.z - this.navMap.bridgeEastApproach.z,
+      ) < 0.4;
+
     const isBridgeSegment =
-      isOnBridgeCorridor(this.x, this.z, 0.92) ||
-      isOnBridgeCorridor(activeWaypoint.x, activeWaypoint.z, 0.92);
+      isOnBridgeCorridor(activeWaypoint.x, activeWaypoint.z, 0.92) ||
+      (isOnBridgeCorridor(this.x, this.z, 0.92) &&
+        (nearBridgeExitTarget ||
+          getRiverBankSide(this.x, this.z) !==
+            getRiverBankSide(activeWaypoint.x, activeWaypoint.z)));
 
     const steer = this.computeSteeringDirection(
       goalDirX,
@@ -392,15 +436,126 @@ export class CocoAutonomyEngine {
     }
 
     if (circlingDetected || stuckDetected || timedOut) {
+      if (this.tryRecoverWithBackoffAndReplan(activeWaypoint)) {
+        return;
+      }
       // Evita repetir o ponto bloqueado e escolhe nova direção sem ficar girando
+      const blockedTarget = this.currentTarget;
+      if (blockedTarget) {
+        this.blockedTargetUntil.set(blockedTarget.id, this.elapsedSec + 24);
+      }
       this.recordRecentRandomPoint({ x: activeWaypoint.x, z: activeWaypoint.z });
       this.currentRoute = [];
       this.routeIndex = 0;
       this.currentTarget = null;
       this.resumingPreviousDestination = false;
       this.emitEvent('obstacle_rerouted');
+      if (blockedTarget) {
+        this.cognitiveBridge?.perceiveBlockedTarget?.(
+          blockedTarget.id,
+          blockedTarget.zoneLabel,
+        );
+      }
       this.enterObservingState(false, 1.5 + this.rng() * 0.9);
     }
+  }
+
+  private tryRecoverWithBackoffAndReplan(blockedWaypoint: WorldPoint2D): boolean {
+    if (this.recoveryAttemptsForLeg >= 1) return false;
+    if (
+      typeof this.navMap.isWalkable !== 'function' ||
+      typeof this.navMap.isInMainComponent !== 'function' ||
+      typeof this.navMap.hasClearPath !== 'function'
+    ) {
+      return false;
+    }
+    if (isOnBridgeCorridor(this.x, this.z, 0.92)) {
+      return false;
+    }
+
+    const finalDest =
+      this.currentTarget?.standPoint ??
+      this.currentRoute[this.currentRoute.length - 1] ??
+      blockedWaypoint;
+    const awayBaseAngle = this.headingRad + Math.PI;
+    const angleOffsets = [
+      0,
+      0.52,
+      -0.52,
+      1.05,
+      -1.05,
+      1.57,
+      -1.57,
+      2.09,
+      -2.09,
+      2.62,
+      -2.62,
+      Math.PI,
+    ];
+
+    let escapeSpot: WorldPoint2D | null = null;
+    let bestEscapeScore = -Infinity;
+
+    for (const offset of angleOffsets) {
+      const angle = awayBaseAngle + offset;
+      const dirX = Math.sin(angle);
+      const dirZ = Math.cos(angle);
+      let px = this.x;
+      let pz = this.z;
+
+      for (let s = 0; s < 6; s++) {
+        const res = this.navMap.resolvePosition(
+          { x: px + dirX * 0.22, z: pz + dirZ * 0.22 },
+          COCO_BODY_RADIUS,
+          this.isLeavingInitialRock,
+          false,
+        );
+        px = res.x;
+        pz = res.z;
+      }
+
+      const movedDist = Math.hypot(px - this.x, pz - this.z);
+      if (
+        movedDist >= 0.45 &&
+        this.navMap.isWalkable(px, pz, COCO_BODY_RADIUS) &&
+        this.navMap.isInMainComponent(px, pz)
+      ) {
+        const score = movedDist - Math.hypot(px - finalDest.x, pz - finalDest.z) * 0.08;
+        if (score > bestEscapeScore) {
+          bestEscapeScore = score;
+          escapeSpot = { x: px, z: pz };
+        }
+      }
+    }
+
+    if (!escapeSpot && typeof this.navMap.findNearestWalkableSpot === 'function') {
+      const candidate = this.navMap.findNearestWalkableSpot(
+        {
+          x: this.x + Math.sin(awayBaseAngle) * 0.9,
+          z: this.z + Math.cos(awayBaseAngle) * 0.9,
+        },
+        { x: this.x, z: this.z },
+      );
+      if (
+        Math.hypot(candidate.x - this.x, candidate.z - this.z) > 0.35 &&
+        this.navMap.isWalkable(candidate.x, candidate.z, COCO_BODY_RADIUS) &&
+        this.navMap.isInMainComponent(candidate.x, candidate.z)
+      ) {
+        escapeSpot = candidate;
+      }
+    }
+
+    if (!escapeSpot) return false;
+
+    const replanned = this.navMap.buildRoute(escapeSpot, finalDest);
+    if (replanned.length === 0) return false;
+
+    this.recoveryAttemptsForLeg += 1;
+    this.avoidSign = this.avoidSign === 1 ? -1 : 1;
+    this.currentRoute = [escapeSpot, ...replanned];
+    this.routeIndex = 0;
+    this.resetAntiStuckCounters();
+    return true;
   }
 
   private computeSteeringDirection(
@@ -408,15 +563,19 @@ export class CocoAutonomyEngine {
     goalDirZ: number,
     isBridgeSegment: boolean,
   ): { x: number; z: number } {
-    // Sobre o tabuleiro elevado da ponte, segue alinhado ao eixo da travessia
-    if (isBridgeSegment && isOnBridgeCorridor(this.x, this.z, 0.92)) {
+    // Sobre o tabuleiro ou rampa de entrada da ponte, segue alinhado ao eixo da travessia
+    if (
+      isBridgeSegment &&
+      (isOnBridgeCorridor(this.x, this.z, 0.92) ||
+        isOnBridgeApproachApron(this.x, this.z))
+    ) {
       return { x: goalDirX, z: goalDirZ };
     }
 
     let steerX = goalDirX;
     let steerZ = goalDirZ;
 
-    // 1. Repulsão suave + tangencial para obstáculos circulares (árvores, arbustos, pedras, robô, quadro)
+    // 1. Repulsão suave + tangencial para obstáculos circulares (ajustada para corredores A*)
     let strongestObsStrength = 0;
     let chosenTangentX = 0;
     let chosenTangentZ = 0;
@@ -429,7 +588,7 @@ export class CocoAutonomyEngine {
       const dx = this.x - obs.x;
       const dz = this.z - obs.z;
       const dist = Math.hypot(dx, dz);
-      const safeDist = obs.radius + COCO_BODY_RADIUS + 0.48;
+      const safeDist = obs.radius + COCO_BODY_RADIUS + 0.26;
 
       if (dist < safeDist && dist > 0.001) {
         const proximity = (safeDist - dist) / safeDist;
@@ -439,16 +598,16 @@ export class CocoAutonomyEngine {
         // Só reage fortemente se o obstáculo estiver à frente ou próximo da lateral
         const forwardDot = -(nx * goalDirX + nz * goalDirZ);
         if (forwardDot > -0.25) {
-          steerX += nx * proximity * 1.15;
-          steerZ += nz * proximity * 1.15;
+          steerX += nx * proximity * 0.95;
+          steerZ += nz * proximity * 0.95;
         }
 
         if (forwardDot > 0.05 && proximity > strongestObsStrength) {
           strongestObsStrength = proximity;
           if (this.avoidSignLockTimer <= 0) {
-            const cross = goalDirX * nz - goalDirZ * nx;
-            this.avoidSign = cross >= 0 ? 1 : -1;
-            this.avoidSignLockTimer = 1.1;
+            const tangentDot = -nz * goalDirX + nx * goalDirZ;
+            this.avoidSign = tangentDot >= 0 ? 1 : -1;
+            this.avoidSignLockTimer = 1.8;
           }
           chosenTangentX = -nz * this.avoidSign;
           chosenTangentZ = nx * this.avoidSign;
@@ -459,7 +618,7 @@ export class CocoAutonomyEngine {
     // 2. Repulsão suave da cabana (box collider)
     for (let i = 0; i < this.navMap.boxObstacles.length; i++) {
       const box = this.navMap.boxObstacles[i];
-      const pad = COCO_BODY_RADIUS + 0.72;
+      const pad = COCO_BODY_RADIUS + 0.36;
       const closestX = clamp(this.x, box.minX, box.maxX);
       const closestZ = clamp(this.z, box.minZ, box.maxZ);
       const dx = this.x - closestX;
@@ -472,16 +631,16 @@ export class CocoAutonomyEngine {
         const nz = dz / dist;
         const forwardDot = -(nx * goalDirX + nz * goalDirZ);
         if (forwardDot > -0.25) {
-          steerX += nx * proximity * 1.6;
-          steerZ += nz * proximity * 1.6;
+          steerX += nx * proximity * 1.25;
+          steerZ += nz * proximity * 1.25;
         }
 
         if (forwardDot > 0.05 && proximity > strongestObsStrength) {
           strongestObsStrength = proximity;
           if (this.avoidSignLockTimer <= 0) {
-            const cross = goalDirX * nz - goalDirZ * nx;
-            this.avoidSign = cross >= 0 ? 1 : -1;
-            this.avoidSignLockTimer = 1.25;
+            const tangentDot = -nz * goalDirX + nx * goalDirZ;
+            this.avoidSign = tangentDot >= 0 ? 1 : -1;
+            this.avoidSignLockTimer = 1.8;
           }
           chosenTangentX = -nz * this.avoidSign;
           chosenTangentZ = nx * this.avoidSign;
@@ -490,7 +649,11 @@ export class CocoAutonomyEngine {
     }
 
     if (strongestObsStrength > 0) {
-      const tangentWeight = 1.35 * strongestObsStrength + 0.4;
+      // Mantém lado de contorno consistente enquanto contorna o mesmo obstáculo
+      if (strongestObsStrength > 0.15) {
+        this.avoidSignLockTimer = Math.max(this.avoidSignLockTimer, 0.55);
+      }
+      const tangentWeight = 1.15 * strongestObsStrength + 0.25;
       steerX += chosenTangentX * tangentWeight;
       steerZ += chosenTangentZ * tangentWeight;
     }
@@ -500,9 +663,9 @@ export class CocoAutonomyEngine {
       const riverCenter = getRiverCenterX(this.z);
       const hw = getRiverHalfWidth(this.z);
       const riverDist = Math.abs(this.x - riverCenter);
-      const bankBuffer = hw + COCO_BODY_RADIUS + 0.75;
+      const bankBuffer = hw + COCO_BODY_RADIUS + 0.44;
       if (riverDist < bankBuffer) {
-        const pushStrength = ((bankBuffer - riverDist) / bankBuffer) * 1.65;
+        const pushStrength = ((bankBuffer - riverDist) / bankBuffer) * 1.5;
         const sideSign = this.x >= riverCenter ? 1 : -1;
         steerX += sideSign * pushStrength;
       }
@@ -536,13 +699,44 @@ export class CocoAutonomyEngine {
 
     // Alternar para descanso quando energia baixa ou após ciclos de exploração.
     // A mente pode PRIORIZAR descanso (restPriority ~1 sem mente; com mente, leve e limitado).
-    const restPriority = clamp(this.mind?.getAutonomyInfluence().restPriority ?? 1, 0.6, 1.4);
-    const shouldRest =
-      this.energyPercent <= 34 * restPriority ||
-      (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72);
+    const baseRestPriority = clamp(this.mind?.getAutonomyInfluence().restPriority ?? 1, 0.6, 1.4);
+    const cognitiveGuidance = this.cognitiveBridge?.getAutonomyGuidance() ?? null;
+    const restPriority =
+      cognitiveGuidance?.preferRest && this.energyPercent <= 56
+        ? Math.max(baseRestPriority, 1.2)
+        : baseRestPriority;
+
+    let shouldRest: boolean;
+    if (cognitiveGuidance?.preferRest && this.energyPercent <= 56 && (this.cyclesSinceRest >= 1 || this.energyPercent <= 34)) {
+      shouldRest = true;
+    } else if (
+      cognitiveGuidance &&
+      !cognitiveGuidance.preferRest &&
+      cognitiveGuidance.priority >= 68 &&
+      this.energyPercent > 36 &&
+      this.cyclesSinceRest < 4
+    ) {
+      shouldRest = false;
+    } else {
+      shouldRest =
+        this.energyPercent <= 34 * restPriority ||
+        (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72);
+    }
 
     if (shouldRest) {
       this.enterRestingState();
+      return;
+    }
+
+    if (
+      cognitiveGuidance?.preferObserve &&
+      this.lastObservedIntentionId !== cognitiveGuidance.intentionId
+    ) {
+      this.lastObservedIntentionId = cognitiveGuidance.intentionId;
+      this.enterObservingState(false, 2.8 + this.rng() * 1.2);
+      if (cognitiveGuidance.summary) {
+        this.currentActionText = cognitiveGuidance.summary;
+      }
       return;
     }
 
@@ -557,6 +751,7 @@ export class CocoAutonomyEngine {
     this.currentTarget = null;
     this.currentRoute = [];
     this.lookAtWorldPoint = null;
+    this.lastArrivedTargetId = null;
     this.currentActionText = 'Descansando em um cantinho tranquilo da clareira';
     this.emitEvent('resting_started');
   }
@@ -573,6 +768,7 @@ export class CocoAutonomyEngine {
       customDuration ?? (arrivedAtInterest ? 4.2 + this.rng() * 2.3 : 3.0 + this.rng() * 2.0);
 
     if (arrivedAtInterest && this.currentTarget) {
+      this.lastArrivedTargetId = this.currentTarget.id;
       this.zoneLabel = this.currentTarget.zoneLabel;
       this.currentActionText = this.currentTarget.observeActionText;
       this.lookAtWorldPoint = this.currentTarget.lookAtPoint;
@@ -592,18 +788,104 @@ export class CocoAutonomyEngine {
   private pickNewDestination(): void {
     this.cyclesSinceRest++;
     this.resumingPreviousDestination = false;
+    this.recoveryAttemptsForLeg = 0;
     this.lookAtWorldPoint = null;
 
     // ~55% chance de visitar um objeto/marco interessante; ~45% ponto aleatório válido.
     // Um Coco mais curioso/interessado (mente) pode aumentar levemente essa chance
     // (interestBias ~1 sem mente; limitado). Não altera rota/pathfinding.
     const interestBias = clamp(this.mind?.getAutonomyInfluence().interestBias ?? 1, 0.5, 1.5);
-    const pickInterestChance = clamp(0.56 * interestBias, 0.25, 0.85);
+    const cognitiveGuidance = this.cognitiveBridge?.getAutonomyGuidance() ?? null;
+
+    // 1. Execução orientada por intenção cognitiva (sem contornar navegação ou pathfinding)
+    if (
+      cognitiveGuidance &&
+      (cognitiveGuidance.preferInterestVisit || Boolean(cognitiveGuidance.preferredTargetId)) &&
+      cognitiveGuidance.preferredTargetId &&
+      cognitiveGuidance.priority >= 45
+    ) {
+      const directedTarget = this.navMap.interestTargets.find(
+        (t) => t.id === cognitiveGuidance.preferredTargetId,
+      );
+      const blockedUntil = directedTarget
+        ? this.blockedTargetUntil.get(directedTarget.id) ?? -1
+        : Infinity;
+      const canRevisit =
+        Boolean(cognitiveGuidance.allowRevisit) ||
+        this.lastArrivedTargetId !== directedTarget?.id;
+
+      if (
+        directedTarget &&
+        blockedUntil <= this.elapsedSec &&
+        canRevisit &&
+        Math.hypot(directedTarget.standPoint.x - this.x, directedTarget.standPoint.z - this.z) >
+          Math.max(0.75, directedTarget.arrivalRadius)
+      ) {
+        const directedRoute = this.navMap.buildRoute(
+          { x: this.x, z: this.z },
+          directedTarget.standPoint,
+        );
+        if (directedRoute.length > 0) {
+          this.appliedMidWalkIntentionId = cognitiveGuidance.intentionId;
+          this.currentTarget = directedTarget;
+          this.currentRoute = directedRoute;
+          this.routeIndex = 0;
+          this.behaviorState = 'approaching_interest';
+          this.stateTimer = 0;
+          this.currentActionText = cognitiveGuidance.summary || directedTarget.approachActionText;
+          this.recentTargets.unshift(directedTarget.id);
+          if (this.recentTargets.length > 3) {
+            this.recentTargets.length = 3;
+          }
+          this.resetAntiStuckCounters();
+          this.emitEvent('state_changed');
+          return;
+        }
+        this.blockedTargetUntil.set(directedTarget.id, this.elapsedSec + 24);
+        this.cognitiveBridge?.perceiveBlockedTarget?.(
+          directedTarget.id,
+          directedTarget.zoneLabel,
+        );
+      }
+    }
+
+    // 2. Exploração de área desconhecida guiada por intenção sem alvo fixo
+    if (
+      cognitiveGuidance &&
+      cognitiveGuidance.preferExploreUnknown &&
+      !cognitiveGuidance.preferredTargetId
+    ) {
+      const unknownSpot = this.navMap.sampleRandomWalkablePoint(
+        { x: this.x, z: this.z },
+        this.recentRandomPoints,
+        this.rng,
+      );
+      this.recordRecentRandomPoint(unknownSpot);
+      this.appliedMidWalkIntentionId = cognitiveGuidance.intentionId;
+      this.currentTarget = null;
+      this.lastArrivedTargetId = null;
+      this.currentRoute = this.navMap.buildRoute({ x: this.x, z: this.z }, unknownSpot);
+      this.routeIndex = 0;
+      this.behaviorState = 'exploring';
+      this.stateTimer = 0;
+      this.zoneLabel =
+        unknownSpot.x > getRiverCenterX(unknownSpot.z)
+          ? 'Setor Leste • Floresta de Pinheiros'
+          : 'Setor Oeste • Clareira da Cabana';
+      this.currentActionText =
+        cognitiveGuidance.summary || 'Explorando área desconhecida por curiosidade';
+      this.resetAntiStuckCounters();
+      this.emitEvent('state_changed');
+      return;
+    }
+
+    const guidanceInterestBoost = cognitiveGuidance?.preferInterestVisit ? 0.12 : 0;
+    const pickInterestChance = clamp(0.56 * interestBias + guidanceInterestBoost, 0.25, 0.9);
     const pickInterest =
       this.navMap.interestTargets.length > 0 && this.rng() < pickInterestChance;
 
     if (pickInterest) {
-      const target = this.pickInterestTarget();
+      const target = this.pickInterestTarget(cognitiveGuidance?.preferredTargetId ?? null);
       if (target) {
         this.currentTarget = target;
         this.currentRoute = this.navMap.buildRoute(
@@ -627,6 +909,7 @@ export class CocoAutonomyEngine {
     );
     this.recordRecentRandomPoint(randomGoal);
     this.currentTarget = null;
+    this.lastArrivedTargetId = null;
     this.currentRoute = this.navMap.buildRoute(
       { x: this.x, z: this.z },
       randomGoal,
@@ -643,10 +926,11 @@ export class CocoAutonomyEngine {
     this.emitEvent('state_changed');
   }
 
-  private pickInterestTarget(): WorldInterestTarget | null {
+  private pickInterestTarget(preferredTargetId: string | null = null): WorldInterestTarget | null {
     const candidates = this.navMap.interestTargets.filter(
       (t) =>
         !this.recentTargets.includes(t.id) &&
+        (this.blockedTargetUntil.get(t.id) ?? -1) <= this.elapsedSec &&
         Math.hypot(t.standPoint.x - this.x, t.standPoint.z - this.z) > 1.4,
     );
 
@@ -655,19 +939,25 @@ export class CocoAutonomyEngine {
         ? candidates
         : this.navMap.interestTargets.filter(
             (t) =>
+              (this.blockedTargetUntil.get(t.id) ?? -1) <= this.elapsedSec &&
               Math.hypot(t.standPoint.x - this.x, t.standPoint.z - this.z) > 1.2,
           );
 
     if (pool.length === 0) return null;
 
     let totalWeight = 0;
-    for (const item of pool) totalWeight += item.weight;
+    const effectiveWeights = pool.map((item) => {
+      const boost = preferredTargetId && item.id === preferredTargetId ? 2.4 : 1;
+      const w = item.weight * boost;
+      totalWeight += w;
+      return w;
+    });
     let roll = this.rng() * totalWeight;
     let chosen = pool[pool.length - 1];
-    for (const item of pool) {
-      roll -= item.weight;
+    for (let i = 0; i < pool.length; i++) {
+      roll -= effectiveWeights[i];
       if (roll <= 0) {
-        chosen = item;
+        chosen = pool[i];
         break;
       }
     }
@@ -728,6 +1018,10 @@ export class CocoAutonomyEngine {
     if (this.mind) {
       this.mind.ingestAutonomyEvent(event);
       this.mind.syncAutonomyVitals(event);
+    }
+
+    if (this.cognitiveBridge) {
+      this.cognitiveBridge.perceiveAutonomyEvent(event);
     }
   }
 }

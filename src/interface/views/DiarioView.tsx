@@ -23,7 +23,12 @@ export function DiarioView() {
           </div>
         </div>
         <span className="px-3 py-1 rounded-full bg-surface-container text-on-surface-variant font-label-sm text-label-sm w-fit">
-          {memoryGraph.diaryEntries.length} registros iniciais
+          {memoryGraph.diaryEntries.length}{' '}
+          {memoryGraph.diaryEntries.length === 3
+            ? 'registros iniciais'
+            : memoryGraph.diaryEntries.length === 1
+              ? 'registro'
+              : 'registros'}
         </span>
       </header>
 

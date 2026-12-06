@@ -1,4 +1,5 @@
 import type {
+  DiaryEntry,
   GraphTraversalResult,
   MemoryEdge,
   MemoryGraphState,
@@ -8,20 +9,30 @@ import { INITIAL_MEMORY_GRAPH_STATE } from './memorySeed';
 
 /**
  * Contrato de repositório de memória em grafo.
- * Nesta Etapa 1 opera exclusivamente em memória local (InMemoryGraphRepository).
- * Na etapa de persistência, será implementado um adaptador Supabase mantendo esta interface.
+ * Opera em memória local (com persistência opcional em navegador via onChange)
+ * ou conectado ao Supabase mantendo esta interface.
  */
 export interface MemoryGraphRepository {
   getState(): MemoryGraphState;
   getNeighbors(nodeId: string): GraphTraversalResult;
   addNode(node: MemoryNode): MemoryGraphState;
   addEdge(edge: MemoryEdge): MemoryGraphState;
+  addDiaryEntry?(entry: DiaryEntry): MemoryGraphState | Promise<void> | void;
+}
+
+export interface InMemoryGraphRepositoryOptions {
+  onChange?: (state: MemoryGraphState) => void;
 }
 
 export class InMemoryGraphRepository implements MemoryGraphRepository {
   private state: MemoryGraphState;
+  private readonly onChange?: (state: MemoryGraphState) => void;
 
-  constructor(initialState: MemoryGraphState = INITIAL_MEMORY_GRAPH_STATE) {
+  constructor(
+    initialState: MemoryGraphState = INITIAL_MEMORY_GRAPH_STATE,
+    options: InMemoryGraphRepositoryOptions = {},
+  ) {
+    this.onChange = options.onChange;
     this.state = {
       ...initialState,
       nodes: [...initialState.nodes],
@@ -64,18 +75,43 @@ export class InMemoryGraphRepository implements MemoryGraphRepository {
   }
 
   addNode(node: MemoryNode): MemoryGraphState {
+    const exists = this.state.nodes.some((n) => n.id === node.id);
     this.state = {
       ...this.state,
-      nodes: [node, ...this.state.nodes],
+      nodes: exists
+        ? this.state.nodes.map((n) => (n.id === node.id ? node : n))
+        : [node, ...this.state.nodes],
     };
+    this.onChange?.(this.state);
     return this.state;
   }
 
   addEdge(edge: MemoryEdge): MemoryGraphState {
+    const exists = this.state.edges.some((e) => e.id === edge.id);
     this.state = {
       ...this.state,
-      edges: [edge, ...this.state.edges],
+      edges: exists
+        ? this.state.edges.map((e) => (e.id === edge.id ? edge : e))
+        : [edge, ...this.state.edges],
     };
+    this.onChange?.(this.state);
+    return this.state;
+  }
+
+  addDiaryEntry(entry: DiaryEntry): MemoryGraphState {
+    const duplicate = this.state.diaryEntries.some(
+      (d) =>
+        d.id === entry.id ||
+        (Boolean(entry.linkedNodeId) &&
+          d.linkedNodeId === entry.linkedNodeId &&
+          d.category === entry.category),
+    );
+    if (duplicate) return this.state;
+    this.state = {
+      ...this.state,
+      diaryEntries: [entry, ...this.state.diaryEntries],
+    };
+    this.onChange?.(this.state);
     return this.state;
   }
 }

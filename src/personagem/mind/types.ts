@@ -174,6 +174,107 @@ export interface CocoInvestigation {
   findings: string[];
 }
 
+export type CocoResearchNoteStatus =
+  | 'duvida_aberta'
+  | 'aguardando_observacao'
+  | 'em_estudo'
+  | 'aguardando_evidencias'
+  | 'concluida'
+  | 'reaberta';
+
+export const COCO_RESEARCH_NOTE_STATUS_LABELS: Record<CocoResearchNoteStatus, string> = {
+  duvida_aberta: 'Dúvida aberta',
+  aguardando_observacao: 'Aguardando observação',
+  em_estudo: 'Em estudo',
+  aguardando_evidencias: 'Aguardando evidências',
+  concluida: 'Concluída',
+  reaberta: 'Reaberta',
+};
+
+export type CocoResearchNoteHistoryKind =
+  | 'created'
+  | 'observation'
+  | 'hypothesis'
+  | 'evidence'
+  | 'studied'
+  | 'status_changed'
+  | 'concluded'
+  | 'reopened';
+
+export interface CocoResearchNoteHistoryEntry {
+  at: string;
+  kind: CocoResearchNoteHistoryKind;
+  summary: string;
+  status: CocoResearchNoteStatus;
+}
+
+/** Anotação estruturada no Caderno Autônomo de Pesquisas de Coco. */
+export interface CocoResearchNote {
+  id: string;
+  title: string;
+  mainQuestion: string;
+  topic: string;
+  curiosityReason: string;
+  status: CocoResearchNoteStatus;
+  targetId?: string | null;
+  observations: string[];
+  knownFacts: string[];
+  openGaps: string[];
+  hypotheses: string[];
+  evidence: string[];
+  conclusion?: string;
+  studyCount: number;
+  createdAt: string;
+  updatedAt: string;
+  lastStudiedAt?: string;
+  linkedMemoryNodeIds: string[];
+  linkedInvestigationIds: string[];
+  linkedGoalIds: string[];
+  linkedDiaryEntryIds: string[];
+  history: CocoResearchNoteHistoryEntry[];
+}
+
+export interface CocoResearchNoteInput {
+  title: string;
+  mainQuestion: string;
+  topic?: string;
+  curiosityReason: string;
+  status?: CocoResearchNoteStatus;
+  targetId?: string | null;
+  observations?: string[];
+  knownFacts?: string[];
+  openGaps?: string[];
+  hypotheses?: string[];
+  evidence?: string[];
+  linkedMemoryNodeIds?: string[];
+  linkedInvestigationIds?: string[];
+  linkedGoalIds?: string[];
+  linkedDiaryEntryIds?: string[];
+}
+
+export interface CocoResearchNoteUpdatePatch {
+  title?: string;
+  mainQuestion?: string;
+  topic?: string;
+  curiosityReason?: string;
+  status?: CocoResearchNoteStatus;
+  targetId?: string | null;
+  addObservation?: string;
+  addKnownFact?: string;
+  addOpenGap?: string;
+  resolveOpenGap?: string;
+  addHypothesis?: string;
+  addEvidence?: string;
+  conclusion?: string;
+  linkedMemoryNodeId?: string;
+  linkedInvestigationId?: string;
+  linkedGoalId?: string;
+  linkedDiaryEntryId?: string;
+  studiedNow?: boolean;
+  historyKind?: CocoResearchNoteHistoryKind;
+  historySummary?: string;
+}
+
 export interface CocoInterestsState {
   /** Interesses atuais. */
   current: CocoInterest[];
@@ -185,6 +286,8 @@ export interface CocoInterestsState {
   investigations: CocoInvestigation[];
   /** Interesses antigos que podem ser retomados. */
   pastInterests: CocoInterest[];
+  /** Anotações do Caderno Autônomo de Pesquisas. */
+  researchNotes?: CocoResearchNote[];
 }
 
 // ----------------------------------------------------------------------------

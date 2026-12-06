@@ -26,6 +26,9 @@ import type {
   CocoMindState,
   CocoOpenQuestion,
   CocoPersonalityTrait,
+  CocoResearchNote,
+  CocoResearchNoteInput,
+  CocoResearchNoteUpdatePatch,
 } from './types';
 import { CocoMind, type CocoMindOptions } from './CocoMind';
 import type { CocoAutonomyEvent } from '../autonomy/types';
@@ -105,7 +108,18 @@ export class CocoMindPersistence {
 
       // Fase 3: restaurar SEM sobrescrever o que já foi registrado localmente nem com padrões.
       let loaded: CocoMindState | null = null;
-      try { loaded = await repo.loadMindState(); } catch { loaded = null; }
+      const graphCapable = repo as CocoMindMemoryRepository & {
+        loadGraphState?: () => Promise<unknown>;
+      };
+      try {
+        const [loadedMind] = await Promise.all([
+          repo.loadMindState(),
+          graphCapable.loadGraphState ? graphCapable.loadGraphState().catch(() => null) : Promise.resolve(null),
+        ]);
+        loaded = loadedMind;
+      } catch {
+        loaded = null;
+      }
       if (this.disposed || !loaded) return;
 
       // Não descartar restauração válida por causa de progresso local criado durante a inicialização.
@@ -413,6 +427,29 @@ export class PersistentCocoMind extends CocoMind {
     super.setActiveInterest(id);
     this.persistence?.onInterestsChanged();
   }
+
+  public override createResearchNote(input: CocoResearchNoteInput): CocoResearchNote {
+    const note = super.createResearchNote(input);
+    this.persistence?.onInterestsChanged();
+    return note;
+  }
+
+  public override updateResearchNote(id: string, patch: CocoResearchNoteUpdatePatch): CocoResearchNote | null {
+    const note = super.updateResearchNote(id, patch);
+    if (note) this.persistence?.onInterestsChanged();
+    return note;
+  }
+
+  public override reopenResearchNote(
+    id: string,
+    reason: string,
+    detail?: string,
+    kind: 'observation' | 'evidence' = 'observation',
+  ): CocoResearchNote | null {
+    const note = super.reopenResearchNote(id, reason, detail, kind);
+    if (note) this.persistence?.onInterestsChanged();
+    return note;
+  }
 }
 
 // ----------------------------------------------------------------------------
@@ -425,8 +462,19 @@ export class PersistentCocoMind extends CocoMind {
  */
 function mergeMindStateForRestore(local: CocoMindState, restored: CocoMindState): CocoMindState {
   const experiences = mergeExperiences(local.experiences ?? [], restored.experiences ?? []);
+  const noteMap = new Map<string, CocoResearchNote>();
+  for (const n of restored.interests?.researchNotes ?? []) {
+    if (n && typeof n.id === 'string' && n.id) noteMap.set(n.id, n);
+  }
+  for (const n of local.interests?.researchNotes ?? []) {
+    if (n && typeof n.id === 'string' && n.id && !noteMap.has(n.id)) noteMap.set(n.id, n);
+  }
   return {
     ...restored,
+    interests: {
+      ...(restored.interests ?? local.interests),
+      researchNotes: Array.from(noteMap.values()),
+    },
     experiences,
     totalExperiences: Math.max(
       experiences.length,

@@ -482,6 +482,7 @@ export class SupabaseCocoMindRepository implements CocoMindMemoryRepository, Coc
           openQuestions: Array.isArray(interests.openQuestions) ? interests.openQuestions : [],
           investigations: Array.isArray(interests.investigations) ? interests.investigations : [],
           pastInterests: Array.isArray(interests.pastInterests) ? interests.pastInterests : [],
+          researchNotes: Array.isArray(interests.researchNotes) ? interests.researchNotes : [],
         },
         activeInterestId: typeof mindRow.active_interest_id === 'string' ? mindRow.active_interest_id : null,
         goals: Array.isArray(mindRow.goals) ? mindRow.goals : [],
@@ -589,8 +590,8 @@ export class SupabaseCocoMindRepository implements CocoMindMemoryRepository, Coc
 
   /** Adiciona/atualiza entrada de diário (`diary_entries`). Nunca lança. */
   public async addDiaryEntry(entry: DiaryEntry): Promise<void> {
-    await this.enqueue(() => this.persistDiaryEntry(entry));
     this.upsertCacheDiary(entry);
+    await this.enqueue(() => this.persistDiaryEntry(entry));
   }
 
   /** Lista diário persistido. Nunca lança. */
@@ -813,6 +814,7 @@ export class SupabaseCocoMindRepository implements CocoMindMemoryRepository, Coc
       openQuestions: Array.isArray(state.interests?.openQuestions) ? state.interests.openQuestions : [],
       investigations: Array.isArray(state.interests?.investigations) ? state.interests.investigations : [],
       pastInterests: Array.isArray(state.interests?.pastInterests) ? state.interests.pastInterests : [],
+      researchNotes: Array.isArray(state.interests?.researchNotes) ? state.interests.researchNotes : [],
     };
     const goals = Array.isArray(state.goals) ? state.goals : [];
 

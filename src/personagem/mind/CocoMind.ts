@@ -33,6 +33,12 @@ import {
   type CocoOpenQuestion,
   type CocoPersonality,
   type CocoPersonalityTrait,
+  type CocoResearchNote,
+  type CocoResearchNoteHistoryEntry,
+  type CocoResearchNoteHistoryKind,
+  type CocoResearchNoteInput,
+  type CocoResearchNoteStatus,
+  type CocoResearchNoteUpdatePatch,
 } from './types';
 
 // ----------------------------------------------------------------------------
@@ -606,6 +612,262 @@ export class CocoMind {
   }
 
   // --------------------------------------------------------------------------
+  // Caderno Autônomo de Pesquisas (dentro de interests.researchNotes)
+  // --------------------------------------------------------------------------
+
+  public getResearchNotes(): CocoResearchNote[] {
+    return jsonClone(this.state.interests.researchNotes ?? []);
+  }
+
+  public getResearchNote(id: string): CocoResearchNote | null {
+    const notes = this.state.interests.researchNotes ?? [];
+    const found = notes.find((n) => n.id === id);
+    return found ? jsonClone(found) : null;
+  }
+
+  public createResearchNote(input: CocoResearchNoteInput): CocoResearchNote {
+    const at = this.now();
+    const notes = (this.state.interests.researchNotes ??= []);
+    const title = input.title.trim();
+    const mainQuestion = input.mainQuestion.trim();
+    const topic = (input.topic ?? title).trim();
+    const curiosityReason = input.curiosityReason.trim() || 'Despertada por observação recente';
+    const normTopic = topic.toLowerCase();
+    const normQuestion = mainQuestion.toLowerCase();
+
+    // Evita duplicar anotação em aberto sobre o mesmo tema ou pergunta
+    const existingOpen = notes.find(
+      (n) =>
+        n.status !== 'concluida' &&
+        (n.topic.toLowerCase() === normTopic || n.mainQuestion.toLowerCase() === normQuestion),
+    );
+    if (existingOpen) {
+      const merged = this.updateResearchNote(existingOpen.id, {
+        addObservation: input.observations?.[0],
+        addKnownFact: input.knownFacts?.[0],
+        addOpenGap: input.openGaps?.[0],
+        addHypothesis: input.hypotheses?.[0],
+        addEvidence: input.evidence?.[0],
+        linkedMemoryNodeId: input.linkedMemoryNodeIds?.[0],
+        linkedInvestigationId: input.linkedInvestigationIds?.[0],
+        linkedGoalId: input.linkedGoalIds?.[0],
+        linkedDiaryEntryId: input.linkedDiaryEntryIds?.[0],
+        targetId: input.targetId !== undefined ? input.targetId : existingOpen.targetId,
+        studiedNow: true,
+        historyKind: 'observation',
+        historySummary: `Nova percepção adicionada sobre "${topic}".`,
+      });
+      return merged ?? jsonClone(existingOpen);
+    }
+
+    const evidenceList = uniqueStrings(input.evidence ?? []);
+    let initialStatus: CocoResearchNoteStatus = input.status ?? 'duvida_aberta';
+    if (initialStatus === 'concluida' && evidenceList.length < 2) {
+      initialStatus = evidenceList.length >= 1 ? 'aguardando_evidencias' : 'aguardando_observacao';
+    }
+
+    const note: CocoResearchNote = {
+      id: this.nextId('research'),
+      title: title || `Pesquisa sobre ${topic}`,
+      mainQuestion: mainQuestion || `O que explica ${topic}?`,
+      topic: topic || title,
+      curiosityReason,
+      status: initialStatus,
+      targetId: input.targetId ?? null,
+      observations: uniqueStrings(input.observations ?? []),
+      knownFacts: uniqueStrings(input.knownFacts ?? []),
+      openGaps: uniqueStrings(
+        input.openGaps && input.openGaps.length > 0
+          ? input.openGaps
+          : [`Verificar mais evidências práticas sobre ${topic || title}.`],
+      ),
+      hypotheses: uniqueStrings(input.hypotheses ?? []),
+      evidence: evidenceList,
+      studyCount: 1,
+      createdAt: at,
+      updatedAt: at,
+      lastStudiedAt: at,
+      linkedMemoryNodeIds: uniqueStrings(input.linkedMemoryNodeIds ?? []),
+      linkedInvestigationIds: uniqueStrings(input.linkedInvestigationIds ?? []),
+      linkedGoalIds: uniqueStrings(input.linkedGoalIds ?? []),
+      linkedDiaryEntryIds: uniqueStrings(input.linkedDiaryEntryIds ?? []),
+      history: [
+        {
+          at,
+          kind: 'created',
+          summary: `Anotação criada: ${mainQuestion || title}`,
+          status: initialStatus,
+        },
+      ],
+    };
+
+    notes.unshift(note);
+    // Anotações concluídas nunca são apagadas; limite seguro preserva todas concluídas + recentes abertas
+    if (notes.length > 48) {
+      const idxToTrim = [...notes]
+        .reverse()
+        .findIndex((n) => n.status !== 'concluida');
+      if (idxToTrim >= 0) {
+        notes.splice(notes.length - 1 - idxToTrim, 1);
+      }
+    }
+
+    this.applyPersonalityInfluence('curiosity', PERSONALITY_LEARNING_RATE * 0.25, {
+      source: 'createResearchNote',
+    });
+    this.touch();
+    return jsonClone(note);
+  }
+
+  public updateResearchNote(
+    id: string,
+    patch: CocoResearchNoteUpdatePatch,
+  ): CocoResearchNote | null {
+    const notes = this.state.interests.researchNotes ?? [];
+    const note = notes.find((n) => n.id === id);
+    if (!note) return null;
+
+    const at = this.now();
+    const pushUnique = (target: string[], raw?: string): boolean => {
+      const cleaned = raw?.trim();
+      if (!cleaned) return false;
+      if (target.some((item) => item.toLowerCase() === cleaned.toLowerCase())) return false;
+      target.push(cleaned);
+      return true;
+    };
+
+    if (patch.title?.trim()) note.title = patch.title.trim();
+    if (patch.mainQuestion?.trim()) note.mainQuestion = patch.mainQuestion.trim();
+    if (patch.topic?.trim()) note.topic = patch.topic.trim();
+    if (patch.curiosityReason?.trim()) note.curiosityReason = patch.curiosityReason.trim();
+    if (patch.targetId !== undefined) note.targetId = patch.targetId;
+
+    const obsAdded = pushUnique(note.observations, patch.addObservation);
+    pushUnique(note.knownFacts, patch.addKnownFact);
+    pushUnique(note.openGaps, patch.addOpenGap);
+    if (patch.resolveOpenGap?.trim()) {
+      const needle = patch.resolveOpenGap.trim().toLowerCase();
+      note.openGaps = note.openGaps.filter((gap) => !gap.toLowerCase().includes(needle));
+    }
+    const hypAdded = pushUnique(note.hypotheses, patch.addHypothesis);
+    const evAdded = pushUnique(note.evidence, patch.addEvidence);
+
+    if (patch.linkedMemoryNodeId?.trim()) {
+      pushUnique(note.linkedMemoryNodeIds, patch.linkedMemoryNodeId);
+    }
+    if (patch.linkedInvestigationId?.trim()) {
+      pushUnique(note.linkedInvestigationIds, patch.linkedInvestigationId);
+    }
+    if (patch.linkedGoalId?.trim()) {
+      pushUnique(note.linkedGoalIds, patch.linkedGoalId);
+    }
+    if (patch.linkedDiaryEntryId?.trim()) {
+      pushUnique(note.linkedDiaryEntryIds, patch.linkedDiaryEntryId);
+    }
+
+    let nextStatus = patch.status ?? note.status;
+    let blockedPrematureConclusion = false;
+
+    if (nextStatus === 'concluida') {
+      // Rigor científico: não inventar resposta nem concluir sem evidências acumuladas (>= 2)
+      if (note.evidence.length < 2) {
+        blockedPrematureConclusion = true;
+        nextStatus = note.observations.length > 0 || note.evidence.length > 0
+          ? 'aguardando_evidencias'
+          : 'aguardando_observacao';
+      } else {
+        note.conclusion =
+          patch.conclusion?.trim() ||
+          note.conclusion ||
+          note.evidence[note.evidence.length - 1];
+        note.openGaps = [];
+      }
+    } else if (patch.conclusion?.trim() && note.evidence.length >= 2) {
+      note.conclusion = patch.conclusion.trim();
+    }
+
+    const statusChanged = nextStatus !== note.status;
+    note.status = nextStatus;
+
+    if (patch.studiedNow || obsAdded || hypAdded || evAdded || statusChanged) {
+      note.studyCount += 1;
+      note.lastStudiedAt = at;
+    }
+
+    let historyKind: CocoResearchNoteHistoryKind = patch.historyKind ?? 'studied';
+    if (nextStatus === 'concluida' && statusChanged) {
+      historyKind = 'concluded';
+    } else if (nextStatus === 'reaberta' && statusChanged) {
+      historyKind = 'reopened';
+    } else if (evAdded && !patch.historyKind) {
+      historyKind = 'evidence';
+    } else if (hypAdded && !patch.historyKind) {
+      historyKind = 'hypothesis';
+    } else if (obsAdded && !patch.historyKind) {
+      historyKind = 'observation';
+    } else if (statusChanged && !patch.historyKind) {
+      historyKind = 'status_changed';
+    }
+
+    const historySummary =
+      blockedPrematureConclusion
+        ? 'Tentativa de concluir adiada: ainda faltam evidências suficientes (>= 2).'
+        : patch.historySummary?.trim() ||
+          (evAdded && patch.addEvidence?.trim()) ||
+          (hypAdded && `Nova hipótese: ${patch.addHypothesis?.trim()}`) ||
+          (obsAdded && patch.addObservation?.trim()) ||
+          (statusChanged
+            ? `Estado atualizado para ${COCO_RESEARCH_STATUS_TEXT[nextStatus]}.`
+            : 'Nota retomada para estudo.');
+
+    if (
+      patch.historySummary ||
+      blockedPrematureConclusion ||
+      obsAdded ||
+      hypAdded ||
+      evAdded ||
+      statusChanged ||
+      patch.studiedNow
+    ) {
+      note.history.unshift({
+        at,
+        kind: historyKind,
+        summary: historySummary,
+        status: note.status,
+      });
+      if (note.history.length > 24) {
+        note.history.length = 24;
+      }
+    }
+
+    note.updatedAt = at;
+    this.touch();
+    return jsonClone(note);
+  }
+
+  public reopenResearchNote(
+    id: string,
+    reason: string,
+    detail?: string,
+    kind: 'observation' | 'evidence' = 'observation',
+  ): CocoResearchNote | null {
+    const notes = this.state.interests.researchNotes ?? [];
+    const note = notes.find((n) => n.id === id);
+    if (!note) return null;
+
+    const cleanReason = reason.trim() || 'Nova evidência contraditória ou complementar encontrada.';
+    return this.updateResearchNote(id, {
+      status: 'reaberta',
+      addObservation: kind === 'observation' ? detail ?? cleanReason : undefined,
+      addEvidence: kind === 'evidence' ? detail : undefined,
+      addOpenGap: `Reavaliar conclusão anterior diante de: ${cleanReason}`,
+      studiedNow: true,
+      historyKind: 'reopened',
+      historySummary: `Pesquisa reaberta: ${cleanReason}`,
+    });
+  }
+
+  // --------------------------------------------------------------------------
   // Objetivos
   // --------------------------------------------------------------------------
 
@@ -1022,13 +1284,30 @@ export class CocoMind {
     if (input.curiosityTopic || kind(exp) === 'discovery') {
       const cTopic = input.curiosityTopic ?? topic ?? exp.description;
       if (cTopic) {
-        const curiosity = this.sparkCuriosity({
-          topic: cTopic,
-          context: exp.description,
-          importance: exp.importance,
+        const needle = cTopic.trim().toLowerCase();
+        const existingCuriosity = this.state.interests.curiosities.find(
+          (c) =>
+            c.topic.trim().toLowerCase() === needle &&
+            c.status !== 'answered' &&
+            c.status !== 'set-aside',
+        );
+        const curiosity =
+          existingCuriosity ??
+          this.sparkCuriosity({
+            topic: cTopic,
+            context: exp.description,
+            importance: exp.importance,
+          });
+        // investigação em andamento para descobertas relevantes (sem duplicar ativa/pausada/concluída)
+        const hasExistingInvestigation = this.state.interests.investigations.some((inv) => {
+          const invTopic = inv.topic.trim().toLowerCase();
+          return (
+            invTopic === needle ||
+            invTopic.includes(needle) ||
+            needle.includes(invTopic)
+          );
         });
-        // investigação em andamento para descobertas relevantes
-        if (kind(exp) === 'discovery' && exp.importance >= 55) {
+        if (kind(exp) === 'discovery' && exp.importance >= 55 && !hasExistingInvestigation) {
           this.startInvestigation({
             topic: cTopic,
             question: `O que há por trás de "${cTopic}"?`,
@@ -1093,6 +1372,7 @@ function emptyInterests(): CocoInterestsState {
     openQuestions: [],
     investigations: [],
     pastInterests: [],
+    researchNotes: [],
   };
 }
 
@@ -1181,12 +1461,89 @@ function restoreInterests(raw: Partial<CocoInterestsState>, current: CocoInteres
       }))
     : current.investigations;
 
+  const researchNotes = Array.isArray(raw.researchNotes)
+    ? raw.researchNotes
+        .map(restoreResearchNote)
+        .filter((n): n is CocoResearchNote => n !== null)
+    : current.researchNotes ?? [];
+
   return {
     current: pickList(raw.current, current.current),
     curiosities,
     openQuestions,
     investigations,
     pastInterests: pickList(raw.pastInterests, current.pastInterests),
+    researchNotes,
+  };
+}
+
+const COCO_RESEARCH_STATUS_TEXT: Record<CocoResearchNoteStatus, string> = {
+  duvida_aberta: 'Dúvida aberta',
+  aguardando_observacao: 'Aguardando observação',
+  em_estudo: 'Em estudo',
+  aguardando_evidencias: 'Aguardando evidências',
+  concluida: 'Concluída',
+  reaberta: 'Reaberta',
+};
+
+function restoreResearchNote(raw: unknown): CocoResearchNote | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Partial<CocoResearchNote>;
+  if (typeof r.id !== 'string' || typeof r.title !== 'string') return null;
+  const status: CocoResearchNoteStatus =
+    r.status === 'duvida_aberta' ||
+    r.status === 'aguardando_observacao' ||
+    r.status === 'em_estudo' ||
+    r.status === 'aguardando_evidencias' ||
+    r.status === 'concluida' ||
+    r.status === 'reaberta'
+      ? r.status
+      : 'duvida_aberta';
+  const stringArray = (val: unknown): string[] =>
+    Array.isArray(val) ? uniqueStrings(val.filter((x): x is string => typeof x === 'string')) : [];
+  const history: CocoResearchNoteHistoryEntry[] = Array.isArray(r.history)
+    ? r.history
+        .filter(
+          (h): h is CocoResearchNoteHistoryEntry =>
+            !!h &&
+            typeof h === 'object' &&
+            typeof (h as CocoResearchNoteHistoryEntry).summary === 'string' &&
+            typeof (h as CocoResearchNoteHistoryEntry).at === 'string',
+        )
+        .map((h) => ({
+          at: h.at,
+          kind: h.kind ?? 'studied',
+          summary: h.summary,
+          status: h.status ?? status,
+        }))
+    : [];
+  const evidence = stringArray(r.evidence);
+  const safeStatus =
+    status === 'concluida' && evidence.length < 2 ? 'aguardando_evidencias' : status;
+
+  return {
+    id: r.id,
+    title: r.title,
+    mainQuestion: typeof r.mainQuestion === 'string' && r.mainQuestion ? r.mainQuestion : r.title,
+    topic: typeof r.topic === 'string' && r.topic ? r.topic : r.title,
+    curiosityReason: typeof r.curiosityReason === 'string' ? r.curiosityReason : '',
+    status: safeStatus,
+    targetId: typeof r.targetId === 'string' ? r.targetId : null,
+    observations: stringArray(r.observations),
+    knownFacts: stringArray(r.knownFacts),
+    openGaps: stringArray(r.openGaps),
+    hypotheses: stringArray(r.hypotheses),
+    evidence,
+    conclusion: typeof r.conclusion === 'string' ? r.conclusion : undefined,
+    studyCount: isNum(r.studyCount) && r.studyCount >= 0 ? Math.floor(r.studyCount) : 1,
+    createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date(0).toISOString(),
+    updatedAt: typeof r.updatedAt === 'string' ? r.updatedAt : new Date(0).toISOString(),
+    lastStudiedAt: typeof r.lastStudiedAt === 'string' ? r.lastStudiedAt : undefined,
+    linkedMemoryNodeIds: stringArray(r.linkedMemoryNodeIds),
+    linkedInvestigationIds: stringArray(r.linkedInvestigationIds),
+    linkedGoalIds: stringArray(r.linkedGoalIds),
+    linkedDiaryEntryIds: stringArray(r.linkedDiaryEntryIds),
+    history,
   };
 }
 
@@ -1251,6 +1608,7 @@ function collectMaxIdCounter(state: CocoMindState, prefix: string): number {
   for (const x of i.curiosities) scan(x.id);
   for (const x of i.openQuestions) scan(x.id);
   for (const x of i.investigations) scan(x.id);
+  for (const x of i.researchNotes ?? []) scan(x.id);
   return max;
 }
 

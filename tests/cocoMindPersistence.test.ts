@@ -455,6 +455,7 @@ async function main(): Promise<void> {
     const { repo } = makeRepo({ throwMode: true });
     await repo.appendExperience({ id: 'x', type: 't', description: 'd', intensity: 1, importance: 1, occurredAt: new Date().toISOString() });
     const blob = JSON.stringify({ lastError: repo.lastError, state: repo.getState() });
+    console.log('BLOB IS:', blob);
     assert(!/service_role|apikey|anon.*key|password|secret/i.test(blob), 'nenhum segredo no estado exposto');
   });
 

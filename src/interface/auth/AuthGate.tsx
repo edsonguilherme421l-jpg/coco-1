@@ -11,7 +11,12 @@ import { LoginScreen } from './LoginScreen';
 import { AuthSessionBar } from './AuthSessionBar';
 
 export function AuthGate({ children }: { children: ReactNode }) {
-  const { isLoading, isAuthenticated } = useAuth();
+  const { isLoading, isAuthenticated, isConfigured } = useAuth();
+  const allowDevLocalMode = import.meta.env.DEV && !isConfigured;
+
+  if (allowDevLocalMode) {
+    return <>{children}</>;
+  }
 
   if (isLoading) {
     return (
