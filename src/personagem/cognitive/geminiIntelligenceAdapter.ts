@@ -152,7 +152,7 @@ export class GeminiIntelligenceAdapter implements CocoCentralIntelligencePort {
       }
 
       const sanitized = sanitizeCentralReasoningResponse(json.reasoning, request);
-      if (!sanitized.thoughtText && !sanitized.intention) {
+      if (!sanitized.thoughtText && !sanitized.replyText && !sanitized.intention) {
         this.registerFailure(currentNow, 'empty_sanitized_reasoning', this.backoffOnFailureMs);
         return this.runFallback(request, 'empty_sanitized_reasoning');
       }

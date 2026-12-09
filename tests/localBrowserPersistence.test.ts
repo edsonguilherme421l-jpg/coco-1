@@ -5,10 +5,13 @@
 import { INITIAL_MEMORY_GRAPH_STATE } from '../src/memoria/memorySeed';
 import { InMemoryGraphRepository } from '../src/memoria/memoryRepository';
 import {
+  LOCAL_CHAT_HISTORY_STORAGE_KEY,
   LOCAL_GRAPH_STORAGE_KEY,
   LOCAL_RUNTIME_STORAGE_KEY,
+  loadLocalChatHistory,
   loadLocalMemoryGraph,
   loadLocalRuntime,
+  saveLocalChatHistory,
   saveLocalMemoryGraph,
   saveLocalRuntime,
 } from '../src/memoria/localBrowserPersistence';
@@ -231,6 +234,28 @@ async function main(): Promise<void> {
       beforeCompleteDiary + 1,
       'investigação concluída gera entrada no Diário de Bordo',
     );
+  });
+
+  await test('saveLocalChatHistory e loadLocalChatHistory persistem histórico de conversa isolado da mente autônoma', () => {
+    assertEq(loadLocalChatHistory().length, 0, 'retorna array vazio sem window');
+    withMockWindowStorage((store) => {
+      saveLocalChatHistory([
+        { id: 'c1', sender: 'player', text: 'De onde vêm as plantas?', atLabel: '14:10' },
+        {
+          id: 'c2',
+          sender: 'coco',
+          text: 'Ainda não observei todas as origens das plantas por aqui.',
+          atLabel: '14:10',
+          knowledgeBasis: 'unknown',
+        },
+      ]);
+      assert(store.has(LOCAL_CHAT_HISTORY_STORAGE_KEY), 'salvou histórico em chave dedicada');
+      const restored = loadLocalChatHistory();
+      assertEq(restored.length, 2, 'restaurou os 2 turnos da conversa');
+      assertEq(restored[0].sender, 'player', 'preservou remetente jogador');
+      assertEq(restored[1].knowledgeBasis, 'unknown', 'preservou base epistêmica');
+      assertEq(loadLocalRuntime(), null, 'não contaminou coco.local.runtime.v1');
+    });
   });
 
   console.log(`\n=== Resultado: ${passed} passaram, ${failed} falharam ===`);

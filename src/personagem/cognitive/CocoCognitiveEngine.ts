@@ -10,7 +10,20 @@ import {
   selectBestGoalEvaluation,
 } from './goalPlanner';
 import { sanitizeCentralReasoningResponse } from './geminiPayload';
+import {
+  extractConversationTopicFromMessage,
+  extractQueryTokens,
+  expandSemanticQueryTokens,
+  isMessageRelevantToNote,
+  isQuestionMessage,
+  scoreTextMatch,
+} from './conversationHelpers';
 import { LocalRuleBasedIntelligence, type CocoCentralIntelligencePort } from './ports';
+import {
+  evaluateMemoryNodeWorthiness,
+  type OperationalActivityCategory,
+  type OperationalActivityEntry,
+} from './memoryImportanceGate';
 import {
   COGNITIVE_ACTIVITY_LABELS,
   COGNITIVE_CYCLE_PHASES,
@@ -41,6 +54,71 @@ function clamp(v: number, min: number, max: number): number {
 
 function jsonClone<T>(value: T): T {
   return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+}
+
+const MEMORY_STOP_WORDS = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas', 'por', 'para', 'com',
+  'um', 'uma', 'uns', 'umas', 'e', 'ou', 'mas', 'que', 'se', 'o', 'a', 'os', 'as',
+  'ao', 'aos', 'à', 'às', 'é', 'foi', 'ser', 'estar', 'ter', 'haver', 'fazer', 'dizer',
+  'ver', 'dar', 'saber', 'querer', 'poder', 'ficar', 'vir', 'observou', 'notou', 'viu',
+  'coco', 'perto', 'aqui', 'ali', 'lá', 'está', 'era', 'seria', 'sobre', 'entre', 'como',
+  'quando', 'onde', 'qual', 'quais', 'quem', 'este', 'esta', 'estes', 'estas', 'esse',
+  'essa', 'esses', 'essas', 'aquele', 'aquela', 'aqueles', 'aquelas', 'seu', 'sua',
+  'seus', 'suas', 'meu', 'minha', 'teu', 'tua', 'nosso', 'nossa', 'dele', 'dela',
+  'descoberta', 'observacao', 'hipotese', 'duvida', 'investigacao', 'conhecimento',
+  'curiosidade', 'experiencia', 'relacionei', 'lembranca', 'bosque', 'pista', 'pistas',
+  'registro', 'nota', 'assunto', 'isso', 'ainda', 'mesmo', 'mais', 'menos'
+]);
+
+function getSignificantKeywords(text: string): Set<string> {
+  const words = text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^\w\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !MEMORY_STOP_WORDS.has(w));
+  return new Set(words);
+}
+
+function findMatchingDuplicateNode(
+  nodes: MemoryNode[],
+  candidate: { id?: string; type: string; title: string; summary?: string; tags?: string[] },
+): MemoryNode | undefined {
+  if (candidate.id) {
+    const byId = nodes.find((n) => n.id === candidate.id);
+    if (byId) return byId;
+  }
+
+  const candidateTitleNorm = candidate.title.trim().toLowerCase();
+  const exactTitleMatch = nodes.find(
+    (n) => n.type === candidate.type && n.title.trim().toLowerCase() === candidateTitleNorm,
+  );
+  if (exactTitleMatch) return exactTitleMatch;
+
+  const candidateTitleKeywords = getSignificantKeywords(candidate.title);
+  if (candidateTitleKeywords.size === 0) return undefined;
+
+  for (const n of nodes) {
+    if (n.type !== candidate.type) continue;
+    const nTitleKeywords = getSignificantKeywords(n.title);
+    if (nTitleKeywords.size === 0) continue;
+
+    let sharedCount = 0;
+    for (const kw of candidateTitleKeywords) {
+      if (nTitleKeywords.has(kw)) sharedCount++;
+    }
+
+    const unionSize = new Set([...candidateTitleKeywords, ...nTitleKeywords]).size;
+    const jaccard = unionSize > 0 ? sharedCount / unionSize : 0;
+
+    // Uma única palavra compartilhada nunca funde memórias; exige múltiplos termos significativos no título e alta similaridade
+    if (sharedCount >= 2 && jaccard >= 0.5) {
+      return n;
+    }
+  }
+
+  return undefined;
 }
 
 export interface CocoCognitiveEngineOptions {
@@ -119,6 +197,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
   private blockedGoalCounts: Record<string, number> = {};
   private blockedTargetCounts: Record<string, number> = {};
   private evolutionHistory: MemoryEvolutionEvent[] = [];
+  private operationalHistory: OperationalActivityEntry[] = [];
   private liveActivity: CognitiveLiveActivity;
 
   /** Bloqueio single-flight: impede múltiplos ciclos cognitivos simultâneos. */
@@ -228,6 +307,10 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     return jsonClone(this.evolutionHistory);
   }
 
+  public getOperationalHistory(): OperationalActivityEntry[] {
+    return jsonClone(this.operationalHistory);
+  }
+
   public getPendingTriggerCount(): number {
     return this.pendingTriggers.length;
   }
@@ -285,6 +368,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       blockedGoalCounts: this.blockedGoalCounts,
       blockedTargetCounts: this.blockedTargetCounts,
       evolutionHistory: this.evolutionHistory,
+      operationalHistory: this.operationalHistory,
     });
   }
 
@@ -346,6 +430,9 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       }
       if (Array.isArray(snapshot.evolutionHistory)) {
         this.evolutionHistory = snapshot.evolutionHistory.slice(0, 180).map(jsonClone);
+      }
+      if (Array.isArray(snapshot.operationalHistory)) {
+        this.operationalHistory = snapshot.operationalHistory.slice(0, 80).map(jsonClone);
       }
     }
 
@@ -575,24 +662,36 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     if (this.cycleInFlightPromise) {
       await this.cycleInFlightPromise.catch(() => undefined);
     }
-    const note = input.noteId ? this.mind.getResearchNote(input.noteId) : null;
+    const trimmedMessage = input.message.trim();
+    const explicitTopic = input.topic?.trim();
+    const rawNote = input.noteId ? this.mind.getResearchNote(input.noteId) : null;
+    const isRelevantNote = Boolean(
+      rawNote &&
+        (input.contradiction ||
+          isMessageRelevantToNote(trimmedMessage, rawNote) ||
+          (explicitTopic ? isMessageRelevantToNote(explicitTopic, rawNote) : false)),
+    );
+    const relevantNote = isRelevantNote ? rawNote : null;
     const topic =
-      input.topic?.trim() ||
-      note?.topic ||
-      this.activeIntention?.topicHint ||
-      'Bosque dos Vagalumes';
+      explicitTopic ||
+      (relevantNote ? relevantNote.topic : undefined) ||
+      extractConversationTopicFromMessage(trimmedMessage);
+
     this.perceiveEvent(
       {
         kind: 'conversation',
         title: `Conversa sobre ${topic}`,
         topic,
-        description: input.message.trim(),
-        targetId: note?.targetId ?? null,
+        description: trimmedMessage,
+        targetId: relevantNote?.targetId ?? null,
         importance: 72,
         urgent: true,
         metadata: {
           speaker: 'Observador',
-          ...(note ? { noteId: note.id } : {}),
+          isPlayerDialogue: true,
+          isQuestion: isQuestionMessage(trimmedMessage),
+          explicitTopic: Boolean(explicitTopic),
+          ...(relevantNote ? { noteId: relevantNote.id } : {}),
           ...(input.contradiction ? { contradiction: true } : {}),
         },
       },
@@ -654,8 +753,83 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       attentionPercent: event.vitals.attentionPercent,
     };
 
+    if (event.type === 'resting_started') {
+      this.recordOperationalActivity({
+        category: 'descanso',
+        title: 'Pausa para descanso',
+        summary: 'Coco descansou em um cantinho tranquilo da clareira para recuperar energia.',
+        zoneLabel: event.zoneLabel,
+        targetId: event.targetId,
+        source: 'autonomy',
+      });
+      return;
+    }
+
     if (event.type === 'arrived_at_interest') {
       const topic = event.targetLabel ?? event.zoneLabel;
+      const topicNorm = topic.trim().toLowerCase();
+      const interests = this.mind.getInterests();
+      const hasMatchingInv = interests.investigations.some(
+        (inv) =>
+          (inv.status === 'active' || inv.status === 'paused') &&
+          (inv.topic.toLowerCase().includes(topicNorm) ||
+            topicNorm.includes(inv.topic.toLowerCase()) ||
+            (event.targetId ? inferTargetIdFromText(inv.topic) === event.targetId : false)),
+      );
+      const hasMatchingQuestion = interests.openQuestions.some(
+        (q) =>
+          q.status === 'open' &&
+          (`${q.question} ${q.context}`.toLowerCase().includes(topicNorm) ||
+            (event.targetId
+              ? inferTargetIdFromText(`${q.question} ${q.context}`) === event.targetId
+              : false)),
+      );
+      const hasMatchingNote = this.mind.getResearchNotes().some(
+        (note) =>
+          note.status !== 'concluida' &&
+          (note.targetId === event.targetId ||
+            note.topic.toLowerCase().includes(topicNorm) ||
+            topicNorm.includes(note.topic.toLowerCase())),
+      );
+      const isDirectedByIntention = Boolean(
+        event.targetId && this.activeIntention?.targetId === event.targetId,
+      );
+      const isPurposefulArrival =
+        hasMatchingInv || hasMatchingQuestion || hasMatchingNote || isDirectedByIntention;
+
+      if (!isPurposefulArrival) {
+        this.recordOperationalActivity({
+          category: 'exploracao_rotineira',
+          title: `Passagem por ${topic}`,
+          summary: event.defaultThoughtQuote ?? `Observou ${topic} em ${event.zoneLabel} durante o passeio.`,
+          zoneLabel: event.zoneLabel,
+          targetId: event.targetId,
+          source: 'autonomy',
+        });
+        this.perceiveEvent(
+          {
+            kind: 'observation',
+            title: topic,
+            topic,
+            description:
+              event.defaultThoughtQuote ??
+              `Passando por ${topic} em ${event.zoneLabel} durante a caminhada.`,
+            zoneLabel: event.zoneLabel,
+            targetId: event.targetId,
+            targetLabel: event.targetLabel,
+            importance: 38,
+            urgent: false,
+            metadata: {
+              isRoutineAutonomyEvent: true,
+              routineCategory: 'exploracao_rotineira',
+              autonomyEventType: event.type,
+            },
+          },
+          'autonomy_event',
+        );
+        return;
+      }
+
       const phrases = [
         `Explorei com atenção ${topic} na ${event.zoneLabel}, notando detalhes marcantes no ambiente.`,
         `Parei junto a ${topic} (${event.zoneLabel}) para examinar cada nuance com curiosidade.`,
@@ -673,6 +847,10 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
           targetLabel: event.targetLabel,
           importance: 68,
           urgent: true,
+          metadata: {
+            autonomyEventType: event.type,
+            purposefulInvestigation: true,
+          },
         },
         'autonomy_event',
       );
@@ -680,6 +858,14 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     }
 
     if (event.type === 'obstacle_rerouted') {
+      this.recordOperationalActivity({
+        category: 'caminhada_deslocamento',
+        title: `Desvio perto de ${event.zoneLabel}`,
+        summary: `Encontrou um obstáculo perto de ${event.zoneLabel} e ajustou a rota.`,
+        zoneLabel: event.zoneLabel,
+        targetId: event.targetId ?? this.activeIntention?.targetId ?? null,
+        source: 'autonomy',
+      });
       this.perceiveBlockedTarget(event.targetId, event.zoneLabel);
       this.perceiveEvent(
         {
@@ -871,7 +1057,9 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     this.lastCycleAtMs = this.now();
 
     // Evita repetir pensamento/decisão idêntica na janela recente (a menos que haja evento novo ou transição real de estado/objetivo)
-    const sig = reasoning.thoughtSignature ?? `cycle:${kind}:${reasoning.thoughtText ?? 'idle'}`;
+    const sig =
+      reasoning.thoughtSignature ??
+      `cycle:${kind}:${reasoning.thoughtText ?? reasoning.replyText ?? 'idle'}`;
     const lastSeenAtCycle = this.recentThoughtSignatures[sig];
     const isTransitionFromRest =
       this.activeIntention?.type === 'rest_and_reflect' &&
@@ -998,29 +1186,54 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     const activeGoals = goals.filter((g) => g.status === 'active' || g.status === 'pending');
     const researchNotes = this.mind.getResearchNotes();
 
-    const queryTokens = new Set<string>();
+    const isConversationCycle = batchTriggers.some(
+      (t) => t.event.kind === 'conversation' || t.event.metadata?.isPlayerDialogue === true,
+    );
+
+    const tokenSet = new Set<string>();
     for (const t of batchTriggers) {
-      for (const word of `${t.event.topic ?? ''} ${t.event.title} ${t.event.zoneLabel ?? ''}`
-        .toLowerCase()
-        .split(/\s+/)) {
-        if (word.length >= 4) queryTokens.add(word);
+      const eventText = [
+        t.event.description,
+        t.event.topic ?? '',
+        t.event.title,
+        t.event.zoneLabel ?? '',
+        t.event.targetLabel ?? '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      for (const tok of extractQueryTokens(eventText)) {
+        tokenSet.add(tok);
+      }
+      if (typeof t.event.metadata?.noteId === 'string') {
+        const linkedNote = researchNotes.find((n) => n.id === t.event.metadata?.noteId);
+        if (linkedNote) {
+          for (const tok of extractQueryTokens(`${linkedNote.topic} ${linkedNote.title}`)) {
+            tokenSet.add(tok);
+          }
+        }
       }
     }
-    for (const inv of activeInvestigations) {
-      for (const word of inv.topic.toLowerCase().split(/\s+/)) {
-        if (word.length >= 4) queryTokens.add(word);
+
+    if (!isConversationCycle) {
+      for (const inv of activeInvestigations) {
+        for (const tok of extractQueryTokens(inv.topic)) {
+          tokenSet.add(tok);
+        }
+      }
+      for (const note of researchNotes.filter((n) => n.status !== 'concluida').slice(0, 3)) {
+        for (const tok of extractQueryTokens(`${note.topic} ${note.title}`)) {
+          tokenSet.add(tok);
+        }
+      }
+      for (const interest of interests.current.slice(0, 3)) {
+        for (const tok of extractQueryTokens(interest.topic)) {
+          tokenSet.add(tok);
+        }
       }
     }
-    for (const note of researchNotes.filter((n) => n.status !== 'concluida').slice(0, 3)) {
-      for (const word of `${note.topic} ${note.title}`.toLowerCase().split(/\s+/)) {
-        if (word.length >= 4) queryTokens.add(word);
-      }
-    }
-    for (const interest of interests.current.slice(0, 3)) {
-      for (const word of interest.topic.toLowerCase().split(/\s+/)) {
-        if (word.length >= 4) queryTokens.add(word);
-      }
-    }
+
+    const directTokens = Array.from(tokenSet);
+    const expandedTokens = expandSemanticQueryTokens(directTokens);
 
     let relatedNodes: MemoryNode[] = [];
     const neighborNodeMap = new Map<string, MemoryNode>();
@@ -1028,19 +1241,35 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
 
     if (this.memoryRepository) {
       const allNodes = this.memoryRepository.getState().nodes;
-      const scored = allNodes
-        .map((node) => {
-          const text = `${node.title} ${node.summary} ${node.tags.join(' ')}`.toLowerCase();
-          let score = node.importance;
-          for (const tok of queryTokens) {
-            if (text.includes(tok)) score += 1.5;
-          }
-          return { node, score };
-        })
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 6);
+      if (isConversationCycle) {
+        if (directTokens.length > 0) {
+          const matched = allNodes
+            .map((node) => {
+              const haystack = `${node.title} ${node.summary} ${node.tags.join(' ')}`;
+              const match = scoreTextMatch(haystack, directTokens, expandedTokens);
+              return { node, match };
+            })
+            .filter((entry) => entry.match.score > 0)
+            .sort((a, b) => {
+              const scoreA = a.match.score * 10 + a.node.importance;
+              const scoreB = b.match.score * 10 + b.node.importance;
+              return scoreB - scoreA;
+            })
+            .slice(0, 6);
+          relatedNodes = matched.map((entry) => entry.node);
+        }
+      } else {
+        const scored = allNodes
+          .map((node) => {
+            const haystack = `${node.title} ${node.summary} ${node.tags.join(' ')}`;
+            const match = scoreTextMatch(haystack, directTokens, expandedTokens);
+            return { node, score: node.importance + match.score };
+          })
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 6);
+        relatedNodes = scored.map((s) => s.node);
+      }
 
-      relatedNodes = scored.map((s) => s.node);
       for (const node of relatedNodes.slice(0, 3)) {
         const trav = this.memoryRepository.getNeighbors(node.id);
         for (const n of trav.connectedNodes) {
@@ -1098,7 +1327,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       const rawResponse = await this.intelligencePort.reasonCycle(request);
       if (this.intelligencePort.mode === 'external-ai') {
         const sanitized = sanitizeCentralReasoningResponse(rawResponse, request);
-        if (!sanitized.thoughtText && !sanitized.intention) {
+        if (!sanitized.thoughtText && !sanitized.replyText && !sanitized.intention) {
           return new LocalRuleBasedIntelligence().reasonCycle(request);
         }
         return sanitized;
@@ -1497,8 +1726,14 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     relatedInvestigationId: string | undefined,
     result: CognitiveCycleResult,
   ): void {
-    this.advanceIntentionAge();
-    this.invalidateStaleIntention();
+    const isPlayerDialogueCycle = result.processedEvents.some(
+      (ev) => ev.metadata?.isPlayerDialogue === true,
+    );
+
+    if (!isPlayerDialogueCycle) {
+      this.advanceIntentionAge();
+      this.invalidateStaleIntention();
+    }
 
     if (reasoning.intention) {
       const targetId =
@@ -1536,42 +1771,59 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       result.intention = this.getActiveIntention();
     }
 
+    if (isPlayerDialogueCycle) {
+      const reply = reasoning.replyText?.trim() || reasoning.thoughtText?.trim() || undefined;
+      if (reply) {
+        result.conversationReply = reply;
+      }
+      if (reasoning.conversationKnowledgeBasis) {
+        result.conversationKnowledgeBasis = reasoning.conversationKnowledgeBasis;
+      }
+    }
+
     if (reasoning.thoughtText && reasoning.thoughtText.trim()) {
-      const thought: CognitiveThought = {
-        id: this.nextId('thought'),
-        signature,
-        cycleNumber,
-        cycleKind: kind,
-        trigger,
-        text: reasoning.thoughtText.trim(),
-        hypothesis: reasoning.hypothesis,
-        questionRaised: reasoning.newQuestion?.question,
-        relatedTopic:
-          reasoning.intention?.topicHint ??
-          reasoning.investigationAction?.topic ??
-          reasoning.newCuriosity?.topic,
-        relatedGoalId,
-        relatedInvestigationId,
-        createdAt: this.isoNow(),
-      };
-      this.recentThoughts.unshift(thought);
-      if (this.recentThoughts.length > this.maxRecentThoughts) {
-        this.recentThoughts.length = this.maxRecentThoughts;
-      }
-      result.thought = jsonClone(thought);
+      const trimmedThought = reasoning.thoughtText.trim();
+      const shouldEmitThought =
+        !isPlayerDialogueCycle || trimmedThought !== result.conversationReply;
+      if (shouldEmitThought) {
+        const thought: CognitiveThought = {
+          id: this.nextId('thought'),
+          signature,
+          cycleNumber,
+          cycleKind: kind,
+          trigger,
+          text: trimmedThought,
+          hypothesis: reasoning.hypothesis,
+          questionRaised: reasoning.newQuestion?.question,
+          relatedTopic:
+            reasoning.intention?.topicHint ??
+            reasoning.investigationAction?.topic ??
+            reasoning.newCuriosity?.topic,
+          relatedGoalId,
+          relatedInvestigationId,
+          createdAt: this.isoNow(),
+        };
+        if (!isPlayerDialogueCycle) {
+          this.recentThoughts.unshift(thought);
+          if (this.recentThoughts.length > this.maxRecentThoughts) {
+            this.recentThoughts.length = this.maxRecentThoughts;
+          }
+        }
+        result.thought = jsonClone(thought);
 
-      if (this.notebookPort && (kind === 'deep' || kind === 'reactive')) {
-        void Promise.resolve(
-          this.notebookPort.record({
-            kind: thought.questionRaised ? 'question' : 'thought',
-            text: thought.text,
-            context: thought.relatedTopic,
-            at: thought.createdAt,
-          }),
-        ).catch(() => undefined);
-      }
+        if (this.notebookPort && !isPlayerDialogueCycle && (kind === 'deep' || kind === 'reactive')) {
+          void Promise.resolve(
+            this.notebookPort.record({
+              kind: thought.questionRaised ? 'question' : 'thought',
+              text: thought.text,
+              context: thought.relatedTopic,
+              at: thought.createdAt,
+            }),
+          ).catch(() => undefined);
+        }
 
-      this.onThoughtGenerated?.(jsonClone(thought), jsonClone(result));
+        this.onThoughtGenerated?.(jsonClone(thought), jsonClone(result));
+      }
     }
   }
 
@@ -1650,24 +1902,8 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       reasonSummary?: string,
     ): { node: MemoryNode; created: boolean } | null => {
       if (!this.memoryRepository) return null;
-      const existingById = this.memoryRepository
-        .getState()
-        .nodes.find((n) => n.id === nodeInput.id);
-      const keywords = nodeInput.title
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((w) => w.length >= 4);
-      const existingByTitle =
-        existingById ??
-        this.memoryRepository
-          .getState()
-          .nodes.find(
-            (n) =>
-              n.title.toLowerCase() === nodeInput.title.trim().toLowerCase() ||
-              (n.type === nodeInput.type &&
-                keywords.length > 0 &&
-                keywords.some((kw) => n.title.toLowerCase().includes(kw))),
-          );
+      const allNodes = this.memoryRepository.getState().nodes;
+      const existingByTitle = findMatchingDuplicateNode(allNodes, nodeInput);
 
       const finalNode: MemoryNode = {
         ...nodeInput,
@@ -1768,95 +2004,153 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     }
 
     let primaryCycleNodeId: string | undefined;
+    const isPlayerDialogueCycle = batchTriggers.some(
+      (t) => t.event.metadata?.isPlayerDialogue === true,
+    );
+    const hasConversationOrExperimentTrigger = batchTriggers.some(
+      (t) => t.event.kind === 'conversation' || t.event.kind === 'experiment',
+    );
+    const hasActiveResearchContext = Boolean(
+      relatedInvestigationId ||
+        relatedResearchNoteId ||
+        result.startedInvestigationIds.length > 0 ||
+        result.progressedInvestigationIds.length > 0 ||
+        result.completedInvestigationIds.length > 0 ||
+        (result.createdResearchNoteIds?.length ?? 0) > 0 ||
+        (result.updatedResearchNoteIds?.length ?? 0) > 0 ||
+        (result.concludedResearchNoteIds?.length ?? 0) > 0,
+    );
 
     // 4. Registrar nó + arestas relevantes do insight principal no grafo de memória
     if (this.persistNodesToGraph && this.memoryRepository && reasoning.memoryInsight) {
       const insight = reasoning.memoryInsight;
-      const topicKeywords = insight.title
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((w) => w.length >= 4);
-      const duplicateNode = this.memoryRepository
-        .getState()
-        .nodes.find(
-          (n) =>
-            n.title.toLowerCase() === insight.title.trim().toLowerCase() ||
-            (n.type === insight.nodeType &&
-              topicKeywords.length > 0 &&
-              topicKeywords.some((kw) => n.title.toLowerCase().includes(kw))),
-        );
-
-      if (!duplicateNode) {
-        const nodeId = this.nextId('cog-node');
-        const node: MemoryNode = {
-          id: nodeId,
-          explorerId: this.explorerId,
+      const allNodes = this.memoryRepository.getState().nodes;
+      const insightImportance = clamp(
+        (batchTriggers[0]?.event.importance ??
+          (insight.nodeType === 'knowledge'
+            ? 84
+            : result.kind === 'deep'
+              ? 75
+              : 62)) / 100,
+        0.2,
+        1,
+      );
+      const insightWorthiness = evaluateMemoryNodeWorthiness(
+        {
           type: insight.nodeType,
-          title: insight.title.trim(),
-          summary: insight.summary.trim(),
-          timestampLabel: hhmmss,
-          importance: clamp((batchTriggers[0]?.event.importance ?? 62) / 100, 0.2, 1),
-          tags: Array.from(new Set(insight.tags.filter(Boolean))),
+          title: insight.title,
+          summary: insight.summary,
+          tags: insight.tags,
+          importance: insightImportance,
           metadata: {
             source: 'cognitive_engine',
-            cycleNumber: result.cycleNumber,
             cycleKind: result.kind,
           },
-          createdAt,
-        };
-        this.memoryRepository.addNode(node);
-        result.recordedMemoryNodeIds.push(node.id);
-        primaryCycleNodeId = node.id;
-        this.recordEvolutionEvent(result, {
-          kind: 'node_created',
-          title: node.title,
-          summary: node.summary,
-          nodeId: node.id,
-          relatedNodeIds: [node.id],
-        });
-
-        const targetLinks = insight.linkToNodeIds ?? [];
-        const relation: MemoryEdgeRelation =
-          insight.nodeType === 'discovery'
-            ? 'DISCOVERED_FROM'
-            : insight.nodeType === 'knowledge'
-              ? 'LEARNED'
-              : 'TRIGGERED_THOUGHT';
-
-        for (const targetId of targetLinks) {
-          ensureSemanticEdge(targetId, node.id, relation, 0.8);
-        }
-
-        if (
-          this.memoryRepository.addDiaryEntry &&
-          (insight.nodeType === 'discovery' ||
+        },
+        {
+          existingNodes: allNodes,
+          isRoutineAutonomyEvent:
+            batchTriggers.length > 0 &&
+            batchTriggers.every((t) => t.event.metadata?.isRoutineAutonomyEvent === true),
+          isPlayerDialogue: isPlayerDialogueCycle,
+          hasConversationOrExperimentTrigger,
+          hasActiveResearchContext,
+          hasConcreteFinding:
+            insight.nodeType === 'discovery' ||
             insight.nodeType === 'knowledge' ||
-            insight.nodeType === 'investigation' ||
-            result.completedInvestigationIds.length > 0)
-        ) {
-          const isCompleted = result.completedInvestigationIds.length > 0;
-          const diaryEntry: DiaryEntry = {
-            id: `diary-${node.id}`,
-            timeLabel: hhmm,
-            category: isCompleted
-              ? 'Investigação Concluída'
-              : insight.nodeType === 'knowledge'
-                ? 'Aprendizado'
-                : 'Descoberta 3D',
-            badgeLabel: isCompleted
-              ? 'Investigação'
-              : insight.nodeType === 'knowledge'
-                ? 'Conhecimento'
-                : 'Descoberta',
-            badgeTone: isCompleted ? 'secondary' : insight.nodeType === 'knowledge' ? 'tertiary' : 'primary',
-            icon: isCompleted ? 'fact_check' : insight.nodeType === 'knowledge' ? 'psychology' : 'explore',
-            description: `${node.title}: ${node.summary}`,
-            linkedNodeId: node.id,
-          };
-          void this.memoryRepository.addDiaryEntry(diaryEntry);
+            insight.nodeType === 'investigation',
+        },
+      );
+
+      if (!insightWorthiness.shouldPersist) {
+        if (insightWorthiness.tier === 'routine_event') {
+          this.recordOperationalActivity({
+            category: insightWorthiness.routineCategory ?? 'evento_autonomia',
+            title: insight.title.trim(),
+            summary: insight.summary.trim(),
+            source: 'cognitive_thought',
+          });
         }
       } else {
-        primaryCycleNodeId = duplicateNode.id;
+        const duplicateNode = findMatchingDuplicateNode(allNodes, {
+          type: insight.nodeType,
+          title: insight.title,
+          summary: insight.summary,
+          tags: insight.tags,
+        });
+
+        if (!duplicateNode) {
+          const nodeId = this.nextId('cog-node');
+          const node: MemoryNode = {
+            id: nodeId,
+            explorerId: this.explorerId,
+            type: insight.nodeType,
+            title: insight.title.trim(),
+            summary: insight.summary.trim(),
+            timestampLabel: hhmmss,
+            importance: insightImportance,
+            tags: Array.from(new Set(insight.tags.filter(Boolean))),
+            metadata: {
+              source: 'cognitive_engine',
+              cycleNumber: result.cycleNumber,
+              cycleKind: result.kind,
+            },
+            createdAt,
+          };
+          this.memoryRepository.addNode(node);
+          result.recordedMemoryNodeIds.push(node.id);
+          primaryCycleNodeId = node.id;
+          this.recordEvolutionEvent(result, {
+            kind: 'node_created',
+            title: node.title,
+            summary: node.summary,
+            nodeId: node.id,
+            relatedNodeIds: [node.id],
+          });
+
+          const targetLinks = insight.linkToNodeIds ?? [];
+          const relation: MemoryEdgeRelation =
+            insight.nodeType === 'discovery'
+              ? 'DISCOVERED_FROM'
+              : insight.nodeType === 'knowledge'
+                ? 'LEARNED'
+                : 'TRIGGERED_THOUGHT';
+
+          for (const targetId of targetLinks) {
+            ensureSemanticEdge(targetId, node.id, relation, 0.8);
+          }
+
+          if (
+            this.memoryRepository.addDiaryEntry &&
+            (insight.nodeType === 'discovery' ||
+              insight.nodeType === 'knowledge' ||
+              insight.nodeType === 'investigation' ||
+              result.completedInvestigationIds.length > 0)
+          ) {
+            const isCompleted = result.completedInvestigationIds.length > 0;
+            const diaryEntry: DiaryEntry = {
+              id: `diary-${node.id}`,
+              timeLabel: hhmm,
+              category: isCompleted
+                ? 'Investigação Concluída'
+                : insight.nodeType === 'knowledge'
+                  ? 'Aprendizado'
+                  : 'Descoberta 3D',
+              badgeLabel: isCompleted
+                ? 'Investigação'
+                : insight.nodeType === 'knowledge'
+                  ? 'Conhecimento'
+                  : 'Descoberta',
+              badgeTone: isCompleted ? 'secondary' : insight.nodeType === 'knowledge' ? 'tertiary' : 'primary',
+              icon: isCompleted ? 'fact_check' : insight.nodeType === 'knowledge' ? 'psychology' : 'explore',
+              description: `${node.title}: ${node.summary}`,
+              linkedNodeId: node.id,
+            };
+            void this.memoryRepository.addDiaryEntry(diaryEntry);
+          }
+        } else {
+          primaryCycleNodeId = duplicateNode.id;
+        }
       }
     } else if (
       this.persistNodesToGraph &&
@@ -1882,36 +2176,71 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       }
     }
 
-    // 4b. Espelhar eventos cognitivos reais no grafo (observação, descoberta, dúvida, hipótese, investigação, conclusão)
+    // 4b. Espelhar eventos cognitivos reais no grafo (observação relevante, descoberta, dúvida, hipótese, investigação, conclusão)
     if (this.persistNodesToGraph && this.memoryRepository) {
       const eventTrigger = batchTriggers.find(
         (t) =>
           (t.event.kind === 'discovery' || t.event.kind === 'observation') &&
-          t.event.title !== 'Início de descanso',
+          t.event.title !== 'Início de descanso' &&
+          t.event.metadata?.isRoutineAutonomyEvent !== true,
       );
       if (eventTrigger && !primaryCycleNodeId) {
         const ev = eventTrigger.event;
         const evTitle = ev.title.trim();
         const evNodeId = `ev-${ev.kind}-${this.slugifyKey(evTitle)}`;
-        const evOutcome = upsertRealNode({
-          id: evNodeId,
-          type: ev.kind === 'discovery' ? 'discovery' : 'observation',
-          title: evTitle,
-          summary: ev.description,
-          importance: clamp((ev.importance ?? 62) / 100, 0.25, 1),
-          tags: [ev.kind === 'discovery' ? 'descoberta' : 'observação', ev.zoneLabel ?? 'bosque'].filter(Boolean),
-          metadata: {
-            source: 'cognitive_engine',
-            cycleNumber: result.cycleNumber,
-            ...(ev.targetId ? { targetId: ev.targetId } : {}),
-            ...(relatedResearchNoteId ? { researchNoteId: relatedResearchNoteId } : {}),
+        const evType = ev.kind === 'discovery' ? 'discovery' : 'observation';
+        const evImportance = clamp((ev.importance ?? 62) / 100, 0.25, 1);
+        const evWorthiness = evaluateMemoryNodeWorthiness(
+          {
+            id: evNodeId,
+            type: evType,
+            title: evTitle,
+            summary: ev.description,
+            tags: [ev.kind === 'discovery' ? 'descoberta' : 'observação', ev.zoneLabel ?? 'bosque'].filter(Boolean),
+            importance: evImportance,
+            metadata: ev.metadata,
           },
-        });
-        if (evOutcome) {
-          primaryCycleNodeId = evOutcome.node.id;
-          const placeMatch = this.findMatchingPlaceNode(ev.zoneLabel, ev.targetId);
-          if (placeMatch) {
-            ensureSemanticEdge(evOutcome.node.id, placeMatch.id, 'OBSERVED_AT', 0.82);
+          {
+            existingNodes: this.memoryRepository.getState().nodes,
+            isRoutineAutonomyEvent: ev.metadata?.isRoutineAutonomyEvent === true,
+            isPlayerDialogue: ev.metadata?.isPlayerDialogue === true,
+            hasConversationOrExperimentTrigger,
+            hasActiveResearchContext: Boolean(
+              hasActiveResearchContext || ev.metadata?.noteId || ev.metadata?.purposefulInvestigation,
+            ),
+            hasConcreteFinding: ev.kind === 'discovery',
+          },
+        );
+        if (!evWorthiness.shouldPersist) {
+          this.recordOperationalActivity({
+            category: evWorthiness.routineCategory ?? 'observacao_rotineira',
+            title: evTitle,
+            summary: ev.description,
+            zoneLabel: ev.zoneLabel,
+            targetId: ev.targetId,
+            source: 'autonomy',
+          });
+        } else {
+          const evOutcome = upsertRealNode({
+            id: evNodeId,
+            type: evType,
+            title: evTitle,
+            summary: ev.description,
+            importance: evImportance,
+            tags: [ev.kind === 'discovery' ? 'descoberta' : 'observação', ev.zoneLabel ?? 'bosque'].filter(Boolean),
+            metadata: {
+              source: 'cognitive_engine',
+              cycleNumber: result.cycleNumber,
+              ...(ev.targetId ? { targetId: ev.targetId } : {}),
+              ...(relatedResearchNoteId ? { researchNoteId: relatedResearchNoteId } : {}),
+            },
+          });
+          if (evOutcome) {
+            primaryCycleNodeId = evOutcome.node.id;
+            const placeMatch = this.findMatchingPlaceNode(ev.zoneLabel, ev.targetId);
+            if (placeMatch) {
+              ensureSemanticEdge(evOutcome.node.id, placeMatch.id, 'OBSERVED_AT', 0.82);
+            }
           }
         }
       }
@@ -1921,6 +2250,21 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       for (const qId of result.raisedQuestionIds) {
         const q = this.mind.getInterests().openQuestions.find((item) => item.id === qId);
         if (!q) continue;
+        const qWorthiness = evaluateMemoryNodeWorthiness(
+          {
+            id: `q-node-${q.id}`,
+            type: 'question',
+            title: q.question,
+            summary: q.context || 'Pergunta aberta surgida durante a exploração.',
+            importance: clamp(q.importance / 100, 0.3, 1),
+            tags: ['dúvida', 'curiosidade'],
+          },
+          {
+            existingNodes: this.memoryRepository.getState().nodes,
+            hasActiveResearchContext: true,
+          },
+        );
+        if (!qWorthiness.shouldPersist) continue;
         const qOutcome = upsertRealNode({
           id: `q-node-${q.id}`,
           type: 'question',
@@ -1969,7 +2313,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
           : relatedResearchNoteId
             ? `hyp-note-${relatedResearchNoteId}`
             : `hyp-${this.slugifyKey(rawHypothesis)}`;
-        const hypOutcome = upsertRealNode(
+        const hypWorthiness = evaluateMemoryNodeWorthiness(
           {
             id: hypId,
             type: 'hypothesis',
@@ -1977,20 +2321,44 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
             summary: rawHypothesis,
             importance: 0.82,
             tags: ['hipótese', ...(reasoning.intention?.topicHint ? [reasoning.intention.topicHint] : [])],
-            metadata: {
-              source: 'cognitive_engine',
-              cycleNumber: result.cycleNumber,
-              ...(relatedInvestigationId ? { investigationId: relatedInvestigationId } : {}),
-              ...(relatedResearchNoteId ? { researchNoteId: relatedResearchNoteId } : {}),
-            },
           },
-          rawHypothesis,
+          {
+            existingNodes: this.memoryRepository.getState().nodes,
+            isRoutineAutonomyEvent:
+              batchTriggers.length > 0 &&
+              batchTriggers.every(
+                (t) =>
+                  t.event.kind === 'obstacle' ||
+                  t.event.metadata?.isRoutineAutonomyEvent === true,
+              ),
+            hasActiveResearchContext,
+            hasConversationOrExperimentTrigger,
+          },
         );
-        if (hypOutcome) {
-          hypothesisNodeId = hypOutcome.node.id;
-          const sourceForHyp = questionNodeId ?? primaryCycleNodeId;
-          if (sourceForHyp) {
-            ensureSemanticEdge(sourceForHyp, hypOutcome.node.id, 'TRIGGERED_THOUGHT', 0.84);
+        if (hypWorthiness.shouldPersist) {
+          const hypOutcome = upsertRealNode(
+            {
+              id: hypId,
+              type: 'hypothesis',
+              title: `Hipótese: ${rawHypothesis.slice(0, 58)}${rawHypothesis.length > 58 ? '…' : ''}`,
+              summary: rawHypothesis,
+              importance: 0.82,
+              tags: ['hipótese', ...(reasoning.intention?.topicHint ? [reasoning.intention.topicHint] : [])],
+              metadata: {
+                source: 'cognitive_engine',
+                cycleNumber: result.cycleNumber,
+                ...(relatedInvestigationId ? { investigationId: relatedInvestigationId } : {}),
+                ...(relatedResearchNoteId ? { researchNoteId: relatedResearchNoteId } : {}),
+              },
+            },
+            rawHypothesis,
+          );
+          if (hypOutcome) {
+            hypothesisNodeId = hypOutcome.node.id;
+            const sourceForHyp = questionNodeId ?? primaryCycleNodeId;
+            if (sourceForHyp) {
+              ensureSemanticEdge(sourceForHyp, hypOutcome.node.id, 'TRIGGERED_THOUGHT', 0.84);
+            }
           }
         }
       }
@@ -2276,6 +2644,30 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       this.evolutionHistory.length = 180;
     }
     result.evolutionEvents?.push(event);
+  }
+
+  private recordOperationalActivity(input: {
+    category: OperationalActivityCategory;
+    title: string;
+    summary: string;
+    zoneLabel?: string;
+    targetId?: string | null;
+    source: OperationalActivityEntry['source'];
+  }): void {
+    const entry: OperationalActivityEntry = {
+      id: this.nextId('op'),
+      at: this.isoNow(),
+      category: input.category,
+      title: input.title,
+      summary: input.summary,
+      ...(input.zoneLabel ? { zoneLabel: input.zoneLabel } : {}),
+      ...(input.targetId !== undefined ? { targetId: input.targetId } : {}),
+      source: input.source,
+    };
+    this.operationalHistory.unshift(entry);
+    if (this.operationalHistory.length > 80) {
+      this.operationalHistory.length = 80;
+    }
   }
 
   private slugifyKey(text: string): string {

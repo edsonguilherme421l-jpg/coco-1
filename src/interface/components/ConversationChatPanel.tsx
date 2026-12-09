@@ -1,12 +1,9 @@
 import { useState, type FormEvent } from 'react';
+import { isMessageRelevantToNote } from '../../personagem/cognitive';
 import { useSimulation } from '../../simulacao/SimulationContext';
+import type { ChatTurnBubble } from '../../simulacao/types';
 
-export interface ChatTurnBubble {
-  id: string;
-  sender: 'player' | 'coco';
-  text: string;
-  atLabel: string;
-}
+export type { ChatTurnBubble };
 
 interface ConversationChatPanelProps {
   compact?: boolean;
@@ -30,26 +27,27 @@ export function ConversationChatPanel({
   const {
     state,
     encourageThought,
+    appendChatTurn,
     askCocoInNotebook,
   } = useSimulation();
 
   const {
     explorer,
-    thought,
     thoughtEncouraged,
     researchNotes,
     notebookBusy,
     lastConversationReply,
+    chatHistory,
     world,
   } = state;
 
   const [internalMessage, setInternalMessage] = useState('');
-  const [internalLog, setInternalLog] = useState<ChatTurnBubble[]>([]);
   const [markAsContradiction, setMarkAsContradiction] = useState(false);
 
   const messageInput = draftMessage !== undefined ? draftMessage : internalMessage;
   const setMessageInput = onDraftMessageChange ?? setInternalMessage;
-  const visibleLog = chatLog ?? internalLog;
+  const visibleLog = chatLog ?? chatHistory;
+  const pushChatTurn = onAppendChatTurn ?? appendChatTurn;
 
   const activeNote =
     (activeNoteId ? researchNotes.find((n) => n.id === activeNoteId) : undefined) ??
@@ -67,40 +65,40 @@ export function ConversationChatPanel({
       minute: '2-digit',
     });
 
+    const shouldLinkNote = Boolean(
+      activeNote && (markAsContradiction || isMessageRelevantToNote(trimmed, activeNote)),
+    );
+
     const playerTurn: ChatTurnBubble = {
       id: `chat-p-${Date.now()}`,
       sender: 'player',
       text: trimmed,
       atLabel: nowLabel,
+      ...(shouldLinkNote && activeNote ? { noteId: activeNote.id } : {}),
     };
 
-    if (onAppendChatTurn) {
-      onAppendChatTurn(playerTurn);
-    } else {
-      setInternalLog((prev) => [...prev, playerTurn].slice(-20));
-    }
+    pushChatTurn(playerTurn);
     setMessageInput('');
 
     const result = await askCocoInNotebook({
       message: trimmed,
-      noteId: activeNote?.id,
+      noteId: shouldLinkNote && activeNote ? activeNote.id : undefined,
       contradiction: markAsContradiction,
     });
     setMarkAsContradiction(false);
 
-    const cocoText = result?.thought?.text;
+    const cocoText = result?.conversationReply ?? result?.thought?.text;
     if (cocoText) {
       const cocoTurn: ChatTurnBubble = {
         id: `chat-c-${Date.now()}`,
         sender: 'coco',
         text: cocoText,
         atLabel: nowLabel,
+        ...(result?.conversationKnowledgeBasis
+          ? { knowledgeBasis: result.conversationKnowledgeBasis }
+          : {}),
       };
-      if (onAppendChatTurn) {
-        onAppendChatTurn(cocoTurn);
-      } else {
-        setInternalLog((prev) => [...prev, cocoTurn].slice(-20));
-      }
+      pushChatTurn(cocoTurn);
     }
 
     const touchedId =
@@ -128,7 +126,9 @@ export function ConversationChatPanel({
               {explorer.behaviorLabel} · {world.zoneLabel}
             </p>
             <p className="font-body-sm text-[12px] text-on-surface truncate">
-              “{thought.quote}”
+              {lastConversationReply
+                ? `Última resposta: “${lastConversationReply}”`
+                : 'Converse sobre o bosque, memórias e descobertas.'}
             </p>
           </div>
         </div>
@@ -199,11 +199,7 @@ export function ConversationChatPanel({
             value={messageInput}
             onChange={(e) => setMessageInput(e.target.value)}
             disabled={notebookBusy}
-            placeholder={
-              activeNote
-                ? `Conversar sobre "${activeNote.title}" ou outro assunto...`
-                : 'Pergunte algo a Coco ou sugira uma pista...'
-            }
+            placeholder="Pergunte algo a Coco sobre a natureza, memórias ou investigações..."
             className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-surface-container text-on-surface placeholder:text-on-surface-variant/70 font-body-sm text-[13px] border border-outline-variant/40 focus:outline-none focus:border-primary"
           />
           <button

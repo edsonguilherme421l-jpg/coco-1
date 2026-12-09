@@ -1,12 +1,14 @@
 import type { DiaryEntry, MemoryEdge, MemoryGraphState, MemoryNode } from './types';
-import type { SessionCognitiveRuntimeCache } from '../simulacao/types';
+import type { ChatTurnBubble, SessionCognitiveRuntimeCache } from '../simulacao/types';
 
 export const LOCAL_GRAPH_STORAGE_KEY = 'coco.local.memoryGraph.v1';
 export const LOCAL_RUNTIME_STORAGE_KEY = 'coco.local.runtime.v1';
+export const LOCAL_CHAT_HISTORY_STORAGE_KEY = 'coco.local.chatHistory.v1';
 
 const MAX_PERSISTED_NODES = 120;
 const MAX_PERSISTED_EDGES = 220;
 const MAX_PERSISTED_DIARY = 60;
+const MAX_PERSISTED_CHAT_TURNS = 40;
 
 interface StoredGraphEnvelope {
   schemaVersion: 1;
@@ -23,6 +25,12 @@ interface StoredRuntimeEnvelope {
   savedAt: string;
   mindState?: SessionCognitiveRuntimeCache['mindState'];
   cognitiveState?: SessionCognitiveRuntimeCache['cognitiveState'];
+}
+
+interface StoredChatHistoryEnvelope {
+  schemaVersion: 1;
+  savedAt: string;
+  turns: ChatTurnBubble[];
 }
 
 function getSafeStorage(): Storage | null {
@@ -119,5 +127,43 @@ export function saveLocalRuntime(cache: SessionCognitiveRuntimeCache): void {
     storage.setItem(LOCAL_RUNTIME_STORAGE_KEY, JSON.stringify(payload));
   } catch {
     // Best-effort sem quebrar o loop do mundo 3D
+  }
+}
+
+export function loadLocalChatHistory(): ChatTurnBubble[] {
+  const storage = getSafeStorage();
+  if (!storage) return [];
+  try {
+    const raw = storage.getItem(LOCAL_CHAT_HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Partial<StoredChatHistoryEnvelope>;
+    if (parsed?.schemaVersion !== 1 || !Array.isArray(parsed.turns)) return [];
+    return parsed.turns
+      .filter(
+        (t): t is ChatTurnBubble =>
+          Boolean(t) &&
+          typeof t.id === 'string' &&
+          (t.sender === 'player' || t.sender === 'coco') &&
+          typeof t.text === 'string' &&
+          typeof t.atLabel === 'string',
+      )
+      .slice(-MAX_PERSISTED_CHAT_TURNS);
+  } catch {
+    return [];
+  }
+}
+
+export function saveLocalChatHistory(turns: readonly ChatTurnBubble[]): void {
+  const storage = getSafeStorage();
+  if (!storage) return;
+  try {
+    const payload: StoredChatHistoryEnvelope = {
+      schemaVersion: 1,
+      savedAt: new Date().toISOString(),
+      turns: turns.slice(-MAX_PERSISTED_CHAT_TURNS),
+    };
+    storage.setItem(LOCAL_CHAT_HISTORY_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // Best-effort sem interromper conversa
   }
 }

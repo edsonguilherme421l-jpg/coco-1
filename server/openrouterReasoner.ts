@@ -8,7 +8,9 @@ const OPENROUTER_TIMEOUT_MS = 22000;
 const OPENROUTER_JSON_CONTRACT_APPENDIX = `
 FORMATO OBRIGATÓRIO DE SAÍDA (APENAS UM OBJETO JSON VÁLIDO, SEM MARKDOWN OU TEXTO FORA DO JSON):
 {
-  "thoughtText": "Pensamento curto e natural de Coco em 1ª pessoa em português (até 180 caracteres).",
+  "replyText": "Resposta direta ao jogador em eventos de conversa (até 420 caracteres); omita fora de conversas.",
+  "conversationKnowledgeBasis": "confirmed_memory|hypothesis|unknown|mixed",
+  "thoughtText": "Pensamento interno curto e natural de Coco em 1ª pessoa em português (até 180 caracteres).",
   "thoughtSignature": "identificador-curto:tema",
   "hypothesis": "opcional",
   "newCuriosity": { "topic": "string", "context": "string", "importance": 65 },
@@ -21,7 +23,7 @@ FORMATO OBRIGATÓRIO DE SAÍDA (APENAS UM OBJETO JSON VÁLIDO, SEM MARKDOWN OU T
   "memoryInsight": { "title": "string", "summary": "string", "nodeType": "thought|hypothesis|discovery|knowledge|question|investigation", "tags": ["tag1"], "linkToNodeIds": ["id-real-de-memoryGraph"] },
   "researchNoteAction": { "mode": "create|study|add_evidence|plan_experiment|conclude|reopen", "noteId": "id-existente-ou-omita", "title": "string", "mainQuestion": "string", "curiosityReason": "string", "topic": "string", "observation": "string", "knownFact": "string", "openGap": "string", "hypothesis": "string", "evidence": "string", "conclusion": "string", "nextStatus": "duvida_aberta|aguardando_observacao|em_estudo|aguardando_evidencias|concluida|reaberta", "targetId": "id-de-availableTargets-ou-null" }
 }
-Campos obrigatórios mínimos: "thoughtText", "thoughtSignature" e "intention" (com "type", "summary", "reason", "priority"). Omita campos opcionais que não se aplicam neste ciclo.`;
+Em ciclos autônomos: inclua "thoughtText", "thoughtSignature" e "intention" (com "type", "summary", "reason", "priority"). Em eventos de conversa: inclua "replyText", "conversationKnowledgeBasis" e "thoughtSignature" (e omita "intention"/"researchNoteAction" em perguntas simples). Omita campos opcionais que não se aplicam.`;
 
 export interface OpenRouterReasonResult {
   ok: boolean;

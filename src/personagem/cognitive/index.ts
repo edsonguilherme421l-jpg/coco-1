@@ -17,6 +17,17 @@ export {
   type CompactedReasoningPayload,
 } from './geminiPayload';
 export {
+  extractConversationTopicFromMessage,
+  extractQueryTokens,
+  expandSemanticQueryTokens,
+  hasExplicitResearchIntent,
+  isMessageRelevantToNote,
+  isQuestionMessage,
+  normalizeCognitiveText,
+  scoreTextMatch,
+  stemPortugueseWord,
+} from './conversationHelpers';
+export {
   WORLD_SEMANTIC_HINTS,
   evaluateGoal,
   hasCompletedInvestigationForTopic,
@@ -54,3 +65,22 @@ export {
   type MemoryEvolutionEventKind,
   type PendingCognitiveTrigger,
 } from './types';
+export {
+  classifyMemoryNodeNoise,
+  evaluateMemoryNodeWorthiness,
+  extractGateKeywords,
+  findEquivalentExistingNode,
+  isRoutineOperationalExperience,
+  matchRoutineMemoryPattern,
+  normalizeGateText,
+  type MemoryContentTier,
+  type MemoryImportanceCriteria,
+  type MemoryNoiseAuditReport,
+  type MemoryWorthinessCandidate,
+  type MemoryWorthinessContext,
+  type MemoryWorthinessDecision,
+  type NodeNoiseClassification,
+  type OperationalActivityCategory,
+  type OperationalActivityEntry,
+} from './memoryImportanceGate';
+

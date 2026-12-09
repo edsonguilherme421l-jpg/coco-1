@@ -17,6 +17,7 @@ export function MentePanel({ onOpenPanel, onInspectMemoryNode }: MentePanelProps
     activeGoals,
     activeInvestigations,
     memoryGraph,
+    operationalHistory,
     world,
   } = state;
 
@@ -242,6 +243,35 @@ export function MentePanel({ onOpenPanel, onInspectMemoryNode }: MentePanelProps
                       <p className="font-body-sm text-[11px] text-tertiary mt-0.5">
                         Hipótese: {item.hypothesis}
                       </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Histórico operacional separado da constelação de memórias */}
+          {operationalHistory.length > 0 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-label-sm text-[11px] text-on-surface-variant">
+                  Histórico operacional recente ({operationalHistory.length})
+                </span>
+                <span className="font-mono text-[10px] text-outline">
+                  Fora do grafo
+                </span>
+              </div>
+              <div className="flex flex-col gap-1 max-h-[120px] overflow-y-auto">
+                {operationalHistory.slice(0, 5).map((op) => (
+                  <div
+                    key={op.id}
+                    className="px-2.5 py-1.5 rounded-lg bg-surface-container-low/70 border border-outline-variant/20 text-[11.5px] flex items-center justify-between gap-2"
+                  >
+                    <span className="text-on-surface truncate">{op.title}</span>
+                    {op.zoneLabel && (
+                      <span className="text-on-surface-variant text-[10.5px] shrink-0 truncate max-w-[140px]">
+                        {op.zoneLabel}
+                      </span>
                     )}
                   </div>
                 ))}

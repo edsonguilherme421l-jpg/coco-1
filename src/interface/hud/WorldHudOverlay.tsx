@@ -2,10 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSimulation } from '../../simulacao/SimulationContext';
 import { LiveMemoryGraph } from '../components/LiveMemoryGraph';
 import { ResearchNotebookPanel } from '../components/ResearchNotebookPanel';
-import {
-  ConversationChatPanel,
-  type ChatTurnBubble,
-} from '../components/ConversationChatPanel';
+import { ConversationChatPanel } from '../components/ConversationChatPanel';
 import {
   HUD_MENU_ITEMS,
   resolveNextHudPanel,
@@ -17,7 +14,7 @@ import { BibliotecaPanel } from './panels/BibliotecaPanel';
 import { OpcoesPanel } from './panels/OpcoesPanel';
 
 export function WorldHudOverlay() {
-  const { state, clearCapturePreview } = useSimulation();
+  const { state, clearCapturePreview, appendChatTurn } = useSimulation();
   const {
     explorer,
     world,
@@ -25,13 +22,13 @@ export function WorldHudOverlay() {
     isPaused,
     lastCaptureLabel,
     lastCaptureDataUrl,
+    chatHistory,
   } = state;
 
   const [activePanel, setActivePanel] = useState<HudPanelId | null>(null);
   const [inspectedMemoryNodeId, setInspectedMemoryNodeId] = useState<string | null>(null);
   const [activeNotebookNoteId, setActiveNotebookNoteId] = useState<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
-  const [chatLog, setChatLog] = useState<ChatTurnBubble[]>([]);
 
   const handleTogglePanel = useCallback((panelId: HudPanelId) => {
     setActivePanel((current) => resolveNextHudPanel(current, panelId));
@@ -44,10 +41,6 @@ export function WorldHudOverlay() {
   const handleInspectMemoryNode = useCallback((nodeId: string) => {
     setInspectedMemoryNodeId(nodeId);
     setActivePanel('memoria');
-  }, []);
-
-  const handleAppendChatTurn = useCallback((turn: ChatTurnBubble) => {
-    setChatLog((prev) => [...prev, turn].slice(-24));
   }, []);
 
   // ESC fecha apenas o mini-menu aberto sem interromper o mundo 3D nem a cognição
@@ -151,87 +144,127 @@ export function WorldHudOverlay() {
         )}
       </div>
 
-      {/* Mini-menu compacto flutuante sobre o mundo 3D */}
-      <div className="flex-1 min-h-0 flex flex-col items-center justify-end px-2 sm:px-4 pb-[74px]">
-        {activePanel && activeMeta && (
-          <section
-            role="dialog"
-            aria-label={activeMeta.title}
-            className={`pointer-events-auto flex flex-col rounded-2xl bg-surface/94 backdrop-blur-md border border-outline-variant/45 shadow-2xl overflow-hidden transition-all duration-150 ${
-              activeMeta.size === 'wide'
-                ? 'w-[min(95vw,920px)] h-[min(70dvh,600px)]'
-                : 'w-[min(95vw,520px)] max-h-[min(68dvh,560px)]'
-            }`}
-          >
-            {/* Cabeçalho do mini-menu */}
-            <header className="px-3.5 py-2.5 bg-surface-container-low/90 border-b border-outline-variant/30 flex items-center justify-between gap-3 shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="material-symbols-outlined text-[20px] text-primary shrink-0">
-                  {activeMeta.icon}
-                </span>
-                <h2 className="font-title-sm text-[14px] text-on-surface truncate">
-                  {activeMeta.title}
-                </h2>
-              </div>
+      {/* Tela inteira dedicada para o Grafo de Memória Vivo */}
+      {activePanel === 'memoria' && activeMeta ? (
+        <section
+          role="dialog"
+          aria-modal="true"
+          aria-label={activeMeta.title}
+          className="pointer-events-auto fixed inset-0 z-40 bg-surface flex flex-col overflow-hidden"
+        >
+          <header className="px-3 sm:px-4 py-2 bg-surface-container-low border-b border-outline-variant/35 flex items-center justify-between gap-3 shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
               <button
                 type="button"
                 onClick={handleClosePanel}
-                title="Fechar painel (ESC)"
-                aria-label="Fechar painel"
-                className="w-8 h-8 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                title="Voltar ao mundo 3D (ESC)"
+                className="h-9 px-3 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-[12.5px] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
-                <span className="material-symbols-outlined text-[19px]">close</span>
+                <span className="material-symbols-outlined text-[18px]">arrow_back</span>
+                <span>Voltar ao bosque</span>
               </button>
-            </header>
-
-            {/* Conteúdo do mini-menu */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5">
-              {activePanel === 'mente' && (
-                <MentePanel
-                  onOpenPanel={(target) => setActivePanel(target)}
-                  onInspectMemoryNode={handleInspectMemoryNode}
-                />
-              )}
-
-              {activePanel === 'caderno' && (
-                <ResearchNotebookPanel
-                  compact
-                  selectedNoteId={activeNotebookNoteId}
-                  onSelectNoteId={setActiveNotebookNoteId}
-                  onInspectMemoryNode={handleInspectMemoryNode}
-                />
-              )}
-
-              {activePanel === 'memoria' && (
-                <LiveMemoryGraph
-                  compact
-                  initialSelectedNodeId={inspectedMemoryNodeId}
-                />
-              )}
-
-              {activePanel === 'sacola' && <SacolaPanel />}
-
-              {activePanel === 'conversar' && (
-                <ConversationChatPanel
-                  compact
-                  draftMessage={chatDraft}
-                  onDraftMessageChange={setChatDraft}
-                  chatLog={chatLog}
-                  onAppendChatTurn={handleAppendChatTurn}
-                  activeNoteId={activeNotebookNoteId}
-                  onTouchedNoteId={setActiveNotebookNoteId}
-                />
-              )}
-
-              {activePanel === 'biblioteca' && (
-                <BibliotecaPanel onInspectMemoryNode={handleInspectMemoryNode} />
-              )}
-
-              {activePanel === 'opcoes' && <OpcoesPanel />}
+              <span className="text-outline-variant hidden sm:inline" aria-hidden="true">·</span>
+              <div className="hidden sm:flex items-center gap-2 min-w-0">
+                <span className="material-symbols-outlined text-[20px] text-primary shrink-0">
+                  {activeMeta.icon}
+                </span>
+                <h2 className="font-title-sm text-[15px] text-on-surface truncate">
+                  {activeMeta.title}
+                </h2>
+              </div>
             </div>
-          </section>
-        )}
-      </div>
+
+            <button
+              type="button"
+              onClick={handleClosePanel}
+              title="Fechar tela inteira (ESC)"
+              aria-label="Fechar tela inteira"
+              className="w-9 h-9 rounded-xl hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-[20px]">close</span>
+            </button>
+          </header>
+
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-2.5 sm:p-3">
+            <LiveMemoryGraph initialSelectedNodeId={inspectedMemoryNodeId} />
+          </div>
+        </section>
+      ) : (
+        /* Mini-menu compacto flutuante sobre o mundo 3D */
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-end px-2 sm:px-4 pb-[74px]">
+          {activePanel && activeMeta && (
+            <section
+              role="dialog"
+              aria-label={activeMeta.title}
+              className={`pointer-events-auto flex flex-col max-h-full rounded-2xl bg-surface/96 backdrop-blur-md border border-outline-variant/45 shadow-2xl overflow-hidden transition-all duration-150 ${
+                activeMeta.size === 'wide'
+                  ? 'w-[min(95vw,920px)] h-[min(70dvh,600px)]'
+                  : 'w-[min(95vw,520px)] max-h-[min(68dvh,560px)]'
+              }`}
+            >
+              {/* Cabeçalho do mini-menu */}
+              <header className="px-3.5 py-2 bg-surface-container-low/90 border-b border-outline-variant/30 flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="material-symbols-outlined text-[20px] text-primary shrink-0">
+                    {activeMeta.icon}
+                  </span>
+                  <h2 className="font-title-sm text-[14px] text-on-surface truncate">
+                    {activeMeta.title}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleClosePanel}
+                  title="Fechar painel (ESC)"
+                  aria-label="Fechar painel"
+                  className="w-8 h-8 rounded-lg hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[19px]">close</span>
+                </button>
+              </header>
+
+              {/* Conteúdo do mini-menu */}
+              <div className="flex-1 min-h-0 overflow-y-auto p-3.5">
+                {activePanel === 'mente' && (
+                  <MentePanel
+                    onOpenPanel={(target) => setActivePanel(target)}
+                    onInspectMemoryNode={handleInspectMemoryNode}
+                  />
+                )}
+
+                {activePanel === 'caderno' && (
+                  <ResearchNotebookPanel
+                    compact
+                    selectedNoteId={activeNotebookNoteId}
+                    onSelectNoteId={setActiveNotebookNoteId}
+                    onInspectMemoryNode={handleInspectMemoryNode}
+                  />
+                )}
+
+                {activePanel === 'sacola' && <SacolaPanel />}
+
+                {activePanel === 'conversar' && (
+                  <ConversationChatPanel
+                    compact
+                    draftMessage={chatDraft}
+                    onDraftMessageChange={setChatDraft}
+                    chatLog={chatHistory}
+                    onAppendChatTurn={appendChatTurn}
+                    activeNoteId={activeNotebookNoteId}
+                    onTouchedNoteId={setActiveNotebookNoteId}
+                  />
+                )}
+
+                {activePanel === 'biblioteca' && (
+                  <BibliotecaPanel onInspectMemoryNode={handleInspectMemoryNode} />
+                )}
+
+                {activePanel === 'opcoes' && <OpcoesPanel />}
+              </div>
+            </section>
+          )}
+        </div>
+      )}
 
       {/* Dock inferior flutuante com botões de mini-menus */}
       <nav

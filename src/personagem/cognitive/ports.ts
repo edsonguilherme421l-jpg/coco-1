@@ -14,6 +14,14 @@ import {
   pickMemoryRelatedRevisit,
   selectBestGoalEvaluation,
 } from './goalPlanner';
+import {
+  extractConversationTopicFromMessage,
+  extractQueryTokens,
+  expandSemanticQueryTokens,
+  hasExplicitResearchIntent,
+  normalizeCognitiveText,
+  scoreTextMatch,
+} from './conversationHelpers';
 import type { CentralReasoningRequest, CentralReasoningResponse } from './types';
 
 /**
@@ -250,9 +258,12 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
 
     // 1. Eventos pendentes relevantes (prioriza obstáculo/bloqueio físico se presente no lote)
     const primaryTrigger =
-      pendingEvents.find((p) => p.event.kind === 'obstacle') ?? pendingEvents[0];
+      pendingEvents.find((p) => p.event.kind === 'obstacle') ??
+      pendingEvents.find((p) => p.event.metadata?.isRoutineAutonomyEvent !== true) ??
+      pendingEvents[0];
     if (primaryTrigger) {
       const ev = primaryTrigger.event;
+      const isRoutineEvent = ev.metadata?.isRoutineAutonomyEvent === true;
       const topic = (ev.topic ?? ev.targetLabel ?? ev.title).trim();
       const matchedNode = findMatchingMemoryNode(topic, [
         ...memoryContext.relatedNodes,
@@ -262,6 +273,301 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       const matchedQuestion = findMatchingQuestion(topic, openQuestions);
       const matchedGoal = findMatchingGoal(topic, allOpenGoals);
       const inferredTarget = ev.targetId ?? inferTargetIdFromText(topic);
+
+      if (ev.kind === 'conversation' && ev.metadata?.isPlayerDialogue === true) {
+        const playerMessage = ev.description.trim();
+        const convTopic = (ev.topic ?? extractConversationTopicFromMessage(playerMessage)).trim();
+        const noteIdHint =
+          typeof ev.metadata?.noteId === 'string' ? ev.metadata.noteId : undefined;
+        const explicitTopic = ev.metadata?.explicitTopic === true;
+        const signalsContradiction =
+          Boolean(ev.metadata?.contradiction) ||
+          /contradi|na verdade|não é assim|nao e assim|diferente do que|reabrir/i.test(
+            playerMessage,
+          );
+        const explicitResearch = hasExplicitResearchIntent(playerMessage);
+        const wantsNotebookAction = Boolean(
+          noteIdHint || explicitTopic || signalsContradiction || explicitResearch,
+        );
+
+        const directTokens = extractQueryTokens(`${playerMessage} ${convTopic}`);
+        const expandedTokens = expandSemanticQueryTokens(directTokens);
+
+        const allGraphNodes = Array.from(
+          new Map(
+            [...memoryContext.relatedNodes, ...memoryContext.neighborNodes].map((n) => [n.id, n]),
+          ).values(),
+        );
+        const scoredNodes =
+          directTokens.length > 0
+            ? allGraphNodes
+                .map((node) => ({
+                  node,
+                  match: scoreTextMatch(
+                    `${node.title} ${node.summary} ${node.tags.join(' ')}`,
+                    directTokens,
+                    expandedTokens,
+                  ),
+                }))
+                .filter((entry) => entry.match.score > 0)
+                .sort((a, b) => b.match.score * 10 + b.node.importance - (a.match.score * 10 + a.node.importance))
+            : [];
+
+        const matchedNodes = scoredNodes.map((entry) => entry.node);
+        const confirmedNodes = matchedNodes.filter((n) =>
+          n.type === 'knowledge' ||
+          n.type === 'discovery' ||
+          n.type === 'observation' ||
+          n.type === 'collection' ||
+          n.type === 'behavior' ||
+          n.type === 'place' ||
+          n.type === 'item',
+        );
+        const hypothesisNodes = matchedNodes.filter(
+          (n) => n.type === 'hypothesis' || n.type === 'thought',
+        );
+        const doubtNodes = matchedNodes.filter(
+          (n) => n.type === 'question' || n.type === 'investigation',
+        );
+
+        const matchedNotes =
+          directTokens.length > 0 || noteIdHint
+            ? researchNotes.filter((n) => {
+                if (noteIdHint && n.id === noteIdHint) return true;
+                return (
+                  scoreTextMatch(
+                    `${n.topic} ${n.title} ${n.mainQuestion} ${n.knownFacts.join(' ')} ${n.evidence.join(' ')} ${n.observations.join(' ')}`,
+                    directTokens,
+                    expandedTokens,
+                  ).score > 0
+                );
+              })
+            : [];
+
+        const allInvs = [
+          ...activeInvestigations,
+          ...pausedInvestigations,
+          ...mindState.interests.investigations.filter((i) => i.status === 'completed'),
+        ];
+        const matchedInvs =
+          directTokens.length > 0
+            ? allInvs.filter(
+                (inv) =>
+                  scoreTextMatch(
+                    `${inv.topic} ${inv.question} ${inv.hypothesis ?? ''} ${inv.findings.join(' ')}`,
+                    directTokens,
+                    expandedTokens,
+                  ).score > 0,
+              )
+            : [];
+
+        const matchedQs =
+          directTokens.length > 0
+            ? openQuestions.filter(
+                (q) =>
+                  scoreTextMatch(`${q.question} ${q.context}`, directTokens, expandedTokens).score > 0,
+              )
+            : [];
+
+        const confirmedFactSnippets: string[] = [];
+        for (const cn of confirmedNodes.slice(0, 2)) {
+          confirmedFactSnippets.push(`${cn.title} (${cn.summary})`);
+        }
+        for (const mn of matchedNotes) {
+          for (const kf of mn.knownFacts) {
+            if (confirmedFactSnippets.length < 3) confirmedFactSnippets.push(kf);
+          }
+          for (const evText of mn.evidence) {
+            if (confirmedFactSnippets.length < 3) confirmedFactSnippets.push(evText);
+          }
+          if (mn.conclusion && mn.status === 'concluida' && confirmedFactSnippets.length < 3) {
+            confirmedFactSnippets.push(mn.conclusion);
+          }
+        }
+        for (const inv of matchedInvs) {
+          if (inv.findings.length > 0 && confirmedFactSnippets.length < 3) {
+            confirmedFactSnippets.push(inv.findings[inv.findings.length - 1]);
+          }
+        }
+
+        const hypothesisSnippets: string[] = [];
+        for (const hn of hypothesisNodes.slice(0, 2)) {
+          hypothesisSnippets.push(hn.summary);
+        }
+        for (const mn of matchedNotes) {
+          if (mn.hypotheses.length > 0) {
+            hypothesisSnippets.push(mn.hypotheses[mn.hypotheses.length - 1]);
+          }
+        }
+        for (const inv of matchedInvs) {
+          if (inv.hypothesis) {
+            hypothesisSnippets.push(inv.hypothesis);
+          }
+        }
+
+        const openDoubtSnippets: string[] = [];
+        for (const mq of matchedQs.slice(0, 2)) {
+          openDoubtSnippets.push(mq.question);
+        }
+        for (const dn of doubtNodes.slice(0, 2)) {
+          openDoubtSnippets.push(dn.title);
+        }
+        for (const mn of matchedNotes) {
+          if (mn.status !== 'concluida') {
+            if (mn.openGaps.length > 0) openDoubtSnippets.push(mn.openGaps[0]);
+            else openDoubtSnippets.push(mn.mainQuestion);
+          }
+        }
+        for (const inv of matchedInvs) {
+          if (inv.status !== 'completed') {
+            openDoubtSnippets.push(inv.question);
+          }
+        }
+
+        // Busca conexão real no grafo entre o nó principal e algum vizinho
+        let relationMention = '';
+        if (matchedNodes.length > 0 && memoryContext.relatedEdges.length > 0) {
+          const primaryId = matchedNodes[0].id;
+          const nodeLookup = new Map(allGraphNodes.map((n) => [n.id, n]));
+          for (const edge of memoryContext.relatedEdges) {
+            const otherId =
+              edge.sourceId === primaryId
+                ? edge.targetId
+                : edge.targetId === primaryId
+                  ? edge.sourceId
+                  : null;
+            if (otherId) {
+              const other = nodeLookup.get(otherId);
+              if (other && other.title !== matchedNodes[0].title) {
+                relationMention = ` e isso se relaciona com "${other.title}"`;
+                break;
+              }
+            }
+          }
+        }
+
+        const isSimpleGreeting =
+          directTokens.length === 0 &&
+          /^(oi|ola|olá|eae|ei|bom dia|boa tarde|boa noite|tudo bem|como vai)\b/i.test(
+            playerMessage,
+          );
+
+        const hasConfirmed = confirmedFactSnippets.length > 0;
+        const hasHypothesis = hypothesisSnippets.length > 0;
+        const hasDoubts = openDoubtSnippets.length > 0;
+
+        let conversationKnowledgeBasis: CentralReasoningResponse['conversationKnowledgeBasis'] =
+          'unknown';
+        if (hasConfirmed && (hasHypothesis || hasDoubts)) {
+          conversationKnowledgeBasis = 'mixed';
+        } else if (hasConfirmed) {
+          conversationKnowledgeBasis = 'confirmed_memory';
+        } else if (hasHypothesis || hasDoubts) {
+          conversationKnowledgeBasis = 'hypothesis';
+        }
+
+        let replyText = '';
+        if (isSimpleGreeting) {
+          replyText = `Olá! Estou explorando perto de ${worldContext.zoneLabel ?? 'Bosque dos Vagalumes'}. Pode perguntar sobre minhas memórias, descobertas ou o que ainda estou investigando!`;
+        } else if (!hasConfirmed && !hasHypothesis && !hasDoubts) {
+          replyText = `Ainda não sei responder sobre ${convTopic} com base nas minhas memórias do bosque. Não observei pistas confirmadas disso por aqui ainda, e no modo local prefiro não inventar explicações.`;
+        } else {
+          const parts: string[] = [];
+          if (hasConfirmed) {
+            parts.push(
+              `Pelo que já observei sobre ${convTopic}: ${confirmedFactSnippets[0]}${relationMention}.`,
+            );
+          }
+          if (hasHypothesis) {
+            parts.push(`Tenho uma hipótese (ainda sem certeza): ${hypothesisSnippets[0]}.`);
+          }
+          if (hasDoubts) {
+            parts.push(`Ainda está em aberto: ${openDoubtSnippets[0]}.`);
+          }
+          replyText = parts.join(' ').slice(0, 460);
+        }
+
+        const primaryNote = noteIdHint
+          ? researchNotes.find((n) => n.id === noteIdHint) ?? null
+          : wantsNotebookAction
+            ? findMatchingResearchNote(convTopic, researchNotes)
+            : null;
+        const matchedNode = matchedNodes[0] ?? null;
+
+        if (!wantsNotebookAction) {
+          return {
+            replyText,
+            conversationKnowledgeBasis,
+            thoughtSignature: `chat:${normalizeCognitiveText(convTopic).slice(0, 40) || 'livre'}`,
+          };
+        }
+
+        const finding = `Conversa sobre "${convTopic}" trouxe nova pista: ${playerMessage}`;
+        const noteHyp =
+          hypothesisSnippets[0] ??
+          `Talvez "${convTopic}" esteja conectado com ${matchedNode ? `"${matchedNode.title}"` : 'o comportamento do bosque'}.`;
+        const researchNoteAction: CentralReasoningResponse['researchNoteAction'] = primaryNote
+          ? primaryNote.status === 'concluida' && signalsContradiction
+            ? {
+                mode: 'reopen',
+                noteId: primaryNote.id,
+                topic: primaryNote.topic,
+                observation: finding,
+                hypothesis: noteHyp,
+                openGap: `Reavaliar conclusão diante da nova pista: ${playerMessage}`,
+                nextStatus: 'reaberta',
+                targetId: inferredTarget ?? primaryNote.targetId ?? null,
+              }
+            : {
+                mode: 'add_evidence',
+                noteId: primaryNote.id,
+                topic: primaryNote.topic,
+                observation: finding,
+                knownFact: matchedNode ? `Ligado à memória "${matchedNode.title}"` : undefined,
+                hypothesis: noteHyp,
+                openGap: `Testar ou observar mais sobre ${convTopic} no bosque antes de concluir.`,
+                nextStatus:
+                  primaryNote.evidence.length >= 1 ? 'aguardando_evidencias' : 'em_estudo',
+                targetId: inferredTarget ?? primaryNote.targetId ?? null,
+              }
+          : {
+              mode: 'create',
+              title: `Pesquisa: ${convTopic}`,
+              mainQuestion: `O que esse diálogo revela sobre ${convTopic}?`,
+              curiosityReason: 'Registrado a partir do caderno e conversa.',
+              topic: convTopic,
+              observation: finding,
+              knownFact: matchedNode ? `Conexão prévia com "${matchedNode.title}"` : undefined,
+              openGap: `Coletar evidências no mundo sobre ${convTopic}.`,
+              hypothesis: noteHyp,
+              nextStatus: 'em_estudo',
+              targetId: inferredTarget,
+            };
+
+        return {
+          replyText,
+          conversationKnowledgeBasis,
+          thoughtText: `Anotei novas pistas sobre "${convTopic}" no meu caderno de pesquisas.`,
+          thoughtSignature: `learn:conversation:${normalizeCognitiveText(convTopic).slice(0, 40)}`,
+          hypothesis: noteHyp,
+          answeredQuestion: matchedQuestion
+            ? {
+                questionId: matchedQuestion.id,
+                answer: `Aprendido via conversa: ${playerMessage}`,
+              }
+            : undefined,
+          learningExperience: {
+            type: 'conversation',
+            description: finding,
+            importance: Math.max(60, ev.importance ?? 68),
+            intensity: 58,
+            location: ev.zoneLabel,
+            involvedObject: ev.targetLabel ?? convTopic,
+            topic: convTopic,
+          },
+          researchNoteAction,
+        };
+      }
 
       if (ev.kind === 'conversation' || ev.kind === 'experiment') {
         const finding =
@@ -520,7 +826,6 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
             ? `O caminho perto de ${ev.zoneLabel ?? 'cá'} estava bloqueado; vou mudar de estratégia para "${alternativeEval.goal.description}".`
             : `Esse caminho perto de ${ev.zoneLabel ?? 'cá'} estava apertado; melhor buscar outra rota segura.`,
           thoughtSignature: signature,
-          hypothesis: `Passagens perto de ${ev.zoneLabel ?? 'obstáculos'} exigem rota alternativa pela navegação.`,
           goalAction,
           intention: alternativeEval
             ? {
@@ -544,7 +849,7 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
         };
       }
 
-      if (ev.kind === 'discovery' || ev.kind === 'autonomy_milestone') {
+      if (!isRoutineEvent && (ev.kind === 'discovery' || ev.kind === 'autonomy_milestone')) {
         const finding = ev.description || `Observação detalhada sobre ${topic}`;
         const memoryLinkNote = matchedNode
           ? `Isso lembra o que registrei antes em "${matchedNode.title}".`
@@ -807,18 +1112,8 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
           topicHint: topInv?.topic,
           expiresAfterCycles: 2,
         },
-        memoryInsight:
-          cycleKind === 'deep'
-            ? {
-                title: topInv ? getVariedMemoryTitle('thought', topInv.topic) : 'Reflexão tranquila no bosque',
-                summary: topInv
-                  ? `Durante a pausa, relacionei "${topInv.topic}" às experiências recentes.`
-                  : 'Momento de calma ajudou a consolidar impressões do passeio.',
-                nodeType: 'thought',
-                tags: ['reflexão', 'descanso', ...(topInv ? [topInv.topic.toLowerCase()] : [])],
-                linkToNodeIds: matchedNode ? [matchedNode.id] : undefined,
-              }
-            : undefined,
+        // Pensamentos durante descanso continuam no fluxo de pensamentos (thoughtText),
+        // mas não criam nós permanentes no grafo de memórias.
       };
     }
 

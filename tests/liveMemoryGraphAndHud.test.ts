@@ -11,13 +11,19 @@ import {
   type CognitiveLiveActivity,
 } from '../src/personagem/cognitive';
 import {
+  buildProgressiveMindScene,
+  computeConstellationViewportFit,
   computeIncrementalGraphLayout,
+  computeProgressiveViewportFit,
   KNOWLEDGE_DOMAINS,
   KNOWLEDGE_DOMAIN_LIST,
   inferMemoryDomains,
+  inferMemorySubcategory,
   getPrimaryDomain,
+  getSemanticCategory,
   type KnowledgeDomainId,
 } from '../src/interface/components/liveGraphLayout';
+import { buildCocoMemoryCommentary } from '../src/interface/components/cocoMemoryHumor';
 import {
   HUD_MENU_ITEMS,
   resolveNextHudPanel,
@@ -279,6 +285,171 @@ async function main(): Promise<void> {
       const domains = inferMemoryDomains(node);
       assert(domains.length >= 1, `nó ${node.id} deve ter pelo menos 1 domínio inferido`);
     }
+  });
+
+  await test('deduplicação precisa do grafo preserva identidade e impede fusão indevida (ex: flor amarela vs flor azul)', async () => {
+    const mind = new CocoMind();
+    const repo = new InMemoryGraphRepository();
+    const engine = new CocoCognitiveEngine({
+      mind,
+      memoryRepository: repo,
+    });
+
+    engine.perceiveDiscovery({
+      topic: 'Flor Amarela',
+      description: 'Coco observou uma flor amarela perto do riacho.',
+      zoneLabel: 'Riacho',
+      importance: 75,
+    });
+    await engine.runCycle({ kind: 'reactive', trigger: 'discovery' });
+
+    const countAfterA = repo.getState().nodes.length;
+
+    engine.perceiveDiscovery({
+      topic: 'Flor Azul',
+      description: 'Coco observou uma flor azul na clareira.',
+      zoneLabel: 'Clareira',
+      importance: 75,
+    });
+    await engine.runCycle({ kind: 'reactive', trigger: 'discovery' });
+
+    const countAfterB = repo.getState().nodes.length;
+    assert(
+      countAfterB > countAfterA,
+      'memórias distintas com uma única palavra compartilhada (flor) não devem ser fundidas incorretamente',
+    );
+  });
+
+  await test('gera comentários bem-humorados baseados nos dados reais do nó e calcula ajuste de tela da constelação', () => {
+    const repo = new InMemoryGraphRepository();
+    const state = repo.getState();
+    const firstNode = state.nodes[0];
+    const edges = repo.getNeighbors(firstNode.id).edges;
+    const domains = inferMemoryDomains(firstNode);
+    const semCat = getSemanticCategory(firstNode);
+
+    const commentary = buildCocoMemoryCommentary({
+      node: firstNode,
+      connectedEdges: edges,
+      domains,
+      semanticCategory: semCat,
+      evolutionEvents: [],
+      isRecalled: false,
+    });
+
+    assert.equal(commentary.stats.connectionCount, edges.length, 'deve contar conexões reais');
+    assert.equal(
+      commentary.stats.importancePercent,
+      Math.round(firstNode.importance * 100),
+      'deve calcular importância real exata',
+    );
+    assert(commentary.quip.length > 15, 'deve gerar tirada do Coco com base nos dados reais');
+
+    const positions = computeIncrementalGraphLayout(state.nodes, state.edges, new Map());
+    const fit = computeConstellationViewportFit(state.nodes, positions);
+    assert(fit.zoom >= 0.35 && fit.zoom <= 1.45, 'zoom calculado deve respeitar limites seguros');
+  });
+
+  await test('agrupa mais de 1.000 memórias em clusters progressivos sem duplicação e com resposta rápida', () => {
+    const repo = new InMemoryGraphRepository();
+    const baseState = repo.getState();
+    const types = ['observation', 'thought', 'question', 'hypothesis', 'knowledge', 'experience'] as const;
+    const nodes: MemoryNode[] = [...baseState.nodes];
+    const edges: MemoryEdge[] = [...baseState.edges];
+
+    for (let i = 0; i < 1050; i++) {
+      const id = `scale-node-${i}`;
+      const type = types[i % types.length];
+      nodes.push({
+        id,
+        explorerId: 'coco',
+        type,
+        title:
+          i % 4 === 0
+            ? `Flor e inseto ${i}`
+            : i % 4 === 1
+              ? `Vagalume no riacho ${i}`
+              : i % 4 === 2
+                ? `Cristal da clareira ${i}`
+                : `Hipótese do vento ${i}`,
+        summary: `Registro real simulado ${i} sobre o bosque.`,
+        timestampLabel: '09:30',
+        importance: 0.4 + (i % 6) * 0.1,
+        tags: ['bosque', type],
+        metadata: {},
+        createdAt: '2026-12-09T09:30:00.000Z',
+      });
+      if (i > 0 && i % 3 === 0) {
+        edges.push({
+          id: `scale-edge-${i}`,
+          explorerId: 'coco',
+          sourceId: `scale-node-${i - 1}`,
+          targetId: id,
+          relation: 'RELATED',
+          weight: 0.72,
+          createdAt: '2026-12-09T09:30:00.000Z',
+        });
+      }
+    }
+
+    const t0 = performance.now();
+    const basePositions = computeIncrementalGraphLayout(nodes, edges, new Map());
+    const sceneCollapsed = buildProgressiveMindScene({
+      allNodes: nodes,
+      allEdges: edges,
+      filteredNodes: nodes,
+      positions: basePositions,
+      collapsedDomains: new Set(),
+      expandedSubcategories: new Set(),
+      subcategoryLimits: new Map(),
+      selectedNodeId: 'scale-node-0',
+      highlightedNodeIds: new Set(),
+    });
+    const elapsedMs = performance.now() - t0;
+
+    assert(sceneCollapsed.isClusteredMode, 'deve ativar modo agrupado progressivo com 1.050+ nós');
+    assert(sceneCollapsed.clusters.length >= 5, 'deve criar clusters organizados por subcategoria');
+    assert(
+      sceneCollapsed.renderedNodes.length < 40,
+      `renderização inicial agrupada deve manter SVG leve (renderizou ${sceneCollapsed.renderedNodes.length})`,
+    );
+
+    const totalSubCounts = Object.values(sceneCollapsed.subcategoriesByDomain)
+      .flat()
+      .reduce((acc, s) => acc + s.totalCount, 0);
+    assert.equal(
+      totalSubCounts,
+      nodes.length,
+      'nenhum registro deve ser perdido ou duplicado nas contagens de subcategorias',
+    );
+
+    // Verifica que nó multidomínio tem uma única subcategoria primária
+    const crossNode = nodes.find((n) => n.id === 'scale-node-0')!;
+    const domains = inferMemoryDomains(crossNode);
+    const sub = inferMemorySubcategory(crossNode);
+    assert(domains.length >= 2, 'nó de flor e inseto participa de múltiplos domínios');
+    assert(sub.label.length > 0, 'nó recebe subcategoria única para posicionamento');
+
+    // Expansão progressiva de um cluster revela suas memórias sem duplicar IDs
+    const targetCluster = sceneCollapsed.clusters[0];
+    const sceneExpanded = buildProgressiveMindScene({
+      allNodes: nodes,
+      allEdges: edges,
+      filteredNodes: nodes,
+      positions: basePositions,
+      collapsedDomains: new Set(),
+      expandedSubcategories: new Set([targetCluster.key]),
+      subcategoryLimits: new Map(),
+      selectedNodeId: null,
+      highlightedNodeIds: new Set(),
+    });
+    const renderedIds = sceneExpanded.renderedNodes.map((n) => n.id);
+    assert.equal(new Set(renderedIds).size, renderedIds.length, 'nunca deve duplicar nós renderizados');
+    assert(sceneExpanded.renderedNodes.length > sceneCollapsed.renderedNodes.length, 'expandir cluster revela mais nós');
+
+    const fit = computeProgressiveViewportFit(sceneExpanded.clusters, sceneExpanded.renderedPositions);
+    assert(fit.zoom >= 0.35 && fit.zoom <= 1.35, 'zoom progressivo deve respeitar limites seguros');
+    assert(elapsedMs < 250, `layout e agrupamento para 1.050+ nós deve ser rápido (levou ${elapsedMs.toFixed(1)}ms)`);
   });
 
   console.log(`\nResumo: ${passed} passaram, ${failed} falharam.`);

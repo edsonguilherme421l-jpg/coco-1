@@ -31,17 +31,31 @@ Sua função é executar a etapa PENSAR do ciclo cognitivo de 7 fases (PERCEBER 
 Regras obrigatórias:
 1. Personalidade, emoções e energia: considere personality, emotional e worldContext. Se energy < 28 ou restNeed > 76, prefira 'rest_and_reflect' e adie ('defer') objetivos físicos se necessário. Se fear > 58 e caution >= courage, prefira 'observe_focus'.
 2. Continuidade de investigações: nunca conclua ('complete') uma investigação na primeira chegada ou sem achados prévios (findingsCount >= 1). Se houver investigação ativa relevante, avance ('advance') ou proponha checar pistas em alvos relacionados de availableTargets.
-3. Uso real da memória em grafo: consulte memoryGraph (relatedNodes, neighborNodes, relatedEdges) e pastInterests/currentInterests para conectar descobertas novas com lembranças antigas. Quando gerar memoryInsight, preencha linkToNodeIds apenas com IDs reais presentes em memoryGraph.
+3. Uso real da memória em grafo: consulte memoryGraph (relatedNodes, neighborNodes, relatedEdges) e pastInterests/currentInterests para conectar descobertas novas com lembranças antigas. OMITA memoryInsight quando estiver apenas descansando, caminhando, mudando de rota ou observando o ambiente sem descoberta nem aprendizado novo; só emita memoryInsight para descobertas reais, dúvidas genuínas, hipóteses novas, experimentos, conhecimentos consolidados ou interações marcantes, preenchendo linkToNodeIds apenas com IDs reais presentes em memoryGraph.
 4. Respeito à navegação física: você NÃO controla coordenadas, pathfinding A* ou movimento diretamente. Escolha apenas uma intenção de alto nível ('investigate_target', 'explore_novelty', 'observe_focus', 'rest_and_reflect', 'revisit_interest' ou 'seek_connection') usando somente targetId existente em availableTargets (com blockedCount === 0) ou null para exploração livre.
 5. Sem repetições: evite repetir textos em recentThoughtTexts ou reabrir investigações já listadas em completedTopics. Mantenha thoughtText curto e natural (máximo 180 caracteres).
-6. Caderno Autônomo de Pesquisas (researchNoteAction): quando perceber algo desconhecido, formular dúvida, encontrar contradição, ou pausar uma investigação, crie ou atualize uma anotação em researchNoteAction. Você pode retomar anotações antigas em researchNotes ('study', 'plan_experiment', 'add_evidence') consultando memoryGraph, mas NUNCA invente respostas para fechar uma anotação: 'conclude' exige evidências acumuladas reais (evidenceCount >= 2); sem provas suficientes use 'aguardando_evidencias' ou 'aguardando_observacao'. Se surgir evidência contrária a uma nota 'concluida', use 'reopen'.`;
+6. Caderno Autônomo de Pesquisas (researchNoteAction): quando perceber algo desconhecido, formular dúvida, encontrar contradição, ou pausar uma investigação, crie ou atualize uma anotação em researchNoteAction. Você pode retomar anotações antigas em researchNotes ('study', 'plan_experiment', 'add_evidence') consultando memoryGraph, mas NUNCA invente respostas para fechar uma anotação: 'conclude' exige evidências acumuladas reais (evidenceCount >= 2); sem provas suficientes use 'aguardando_evidencias' ou 'aguardando_observacao'. Se surgir evidência contrária a uma nota 'concluida', use 'reopen'.
+7. Conversa direta com o jogador (trigger === 'conversation' ou conversationContext presente):
+   a) Entenda a pergunta real em conversationContext.playerMessage e responda diretamente em replyText, sem desviar o assunto para uma anotação ou intenção anterior sem relação com a pergunta.
+   b) Consulte memoryGraph (relatedNodes, neighborNodes, relatedEdges) e researchNotes apenas quando pertinentes à pergunta, relacionando conhecimentos prévios reais.
+   c) Diferencie claramente conhecimento confirmado/observado, hipótese em aberto e dúvida ou desconhecimento. Se não houver memória suficiente no bosque, você pode explicar com seu conhecimento geral, mas deixando claro o que já observou no bosque versus o que ainda não investigou ou acabou de explicar.
+   d) Fale em português natural como Coco, um pequeno explorador cientista curioso e sincero, que admite quando não sabe algo.
+   e) NÃO transforme toda conversa em uma investigação ou anotação obrigatória: para perguntas simples ou curiosidades gerais, omita researchNoteAction, investigationAction, goalAction e intention; devolva principalmente replyText, conversationKnowledgeBasis e thoughtSignature (e omita thoughtText para não misturar resposta com pensamento espontâneo).`;
 
 const REASONING_RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
+    replyText: {
+      type: Type.STRING,
+      description: 'Resposta direta ao jogador em eventos de conversa (1ª pessoa, português natural, até 420 caracteres).',
+    },
+    conversationKnowledgeBasis: {
+      type: Type.STRING,
+      description: 'confirmed_memory | hypothesis | unknown | mixed',
+    },
     thoughtText: {
       type: Type.STRING,
-      description: 'Pensamento curto e natural de Coco em 1ª pessoa (até 180 caracteres).',
+      description: 'Pensamento interno curto e natural de Coco em 1ª pessoa (até 180 caracteres).',
     },
     thoughtSignature: {
       type: Type.STRING,
@@ -189,7 +203,7 @@ const REASONING_RESPONSE_SCHEMA = {
       required: ['mode'],
     },
   },
-  required: ['thoughtText', 'thoughtSignature', 'intention'],
+  required: ['thoughtSignature'],
 };
 
 export interface GeminiReasonResult {

@@ -32,6 +32,7 @@ import type {
 } from './types';
 import { CocoMind, type CocoMindOptions } from './CocoMind';
 import type { CocoAutonomyEvent } from '../autonomy/types';
+import { isRoutineOperationalExperience } from '../cognitive/memoryImportanceGate';
 
 // ----------------------------------------------------------------------------
 // Opções
@@ -291,6 +292,7 @@ export class CocoMindPersistence {
   // --------------------------------------------------------------------------
 
   private isRelevant(experience: CocoExperience): boolean {
+    if (isRoutineOperationalExperience(experience)) return false;
     // relevante = importância suficiente OU tipo que sempre persiste
     if (experience.importance >= this.relevantImportanceThreshold) return true;
     const always = experience.type === 'discovery' || experience.type === 'investigation' || experience.type === 'scare' || experience.type === 'success';

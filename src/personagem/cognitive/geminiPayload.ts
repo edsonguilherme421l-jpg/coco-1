@@ -1,4 +1,5 @@
 import { WORLD_SEMANTIC_HINTS, inferTargetIdFromText } from './goalPlanner';
+import { hasExplicitResearchIntent } from './conversationHelpers';
 import type {
   CentralReasoningRequest,
   CentralReasoningResponse,
@@ -164,6 +165,15 @@ export interface CompactedReasoningPayload {
     targetId?: string | null;
     importance?: number;
   }>;
+  conversationContext?: {
+    playerMessage: string;
+    inferredTopic: string;
+    isPlayerDialogue: boolean;
+    linkedNoteId?: string;
+    linkedNoteTitle?: string;
+    hasRelevantMemories: boolean;
+    recalledMemoryCount: number;
+  };
   recentThoughtTexts: string[];
 }
 
@@ -332,12 +342,35 @@ export function compactReasoningRequestForAI(
     pendingEvents: pendingEvents.slice(0, 4).map((p) => ({
       kind: p.event.kind,
       title: cleanText(p.event.title, 100),
-      description: cleanText(p.event.description, 180),
+      description: cleanText(p.event.description, 340),
       topic: p.event.topic ? cleanText(p.event.topic, 80) : undefined,
       zoneLabel: p.event.zoneLabel ? cleanText(p.event.zoneLabel, 80) : undefined,
       targetId: p.event.targetId ?? null,
       importance: p.event.importance,
     })),
+    ...((): { conversationContext?: CompactedReasoningPayload['conversationContext'] } => {
+      const conv = pendingEvents.find(
+        (p) => p.event.kind === 'conversation' || p.event.metadata?.isPlayerDialogue === true,
+      );
+      if (!conv) return {};
+      const noteId =
+        typeof conv.event.metadata?.noteId === 'string' ? conv.event.metadata.noteId : undefined;
+      const linkedNote = noteId
+        ? (memoryContext.researchNotes ?? mindState.interests.researchNotes ?? []).find(
+            (n) => n.id === noteId,
+          )
+        : undefined;
+      return {
+        conversationContext: {
+          playerMessage: cleanText(conv.event.description, 340),
+          inferredTopic: cleanText(conv.event.topic ?? conv.event.title, 80),
+          isPlayerDialogue: conv.event.metadata?.isPlayerDialogue === true,
+          ...(linkedNote ? { linkedNoteId: linkedNote.id, linkedNoteTitle: cleanText(linkedNote.title, 90) } : {}),
+          hasRelevantMemories: memoryContext.relatedNodes.length > 0,
+          recalledMemoryCount: memoryContext.relatedNodes.length,
+        },
+      };
+    })(),
     recentThoughtTexts: recentThoughtTexts.slice(0, 6).map((t) => cleanText(t, 160)).filter(Boolean),
   };
 }
@@ -372,6 +405,17 @@ export function sanitizeCentralReasoningResponse(
 
   const input = raw as Record<string, unknown>;
   const out: CentralReasoningResponse = {};
+
+  const replyText = cleanText(input.replyText, 480);
+  if (replyText) {
+    out.replyText = replyText;
+  }
+
+  const validBases = new Set(['confirmed_memory', 'hypothesis', 'unknown', 'mixed']);
+  if (typeof input.conversationKnowledgeBasis === 'string' && validBases.has(input.conversationKnowledgeBasis)) {
+    out.conversationKnowledgeBasis =
+      input.conversationKnowledgeBasis as CentralReasoningResponse['conversationKnowledgeBasis'];
+  }
 
   const thoughtText = cleanText(input.thoughtText, 240);
   if (thoughtText) {
@@ -685,6 +729,30 @@ export function sanitizeCentralReasoningResponse(
           ...(rna.targetId !== undefined ? { targetId: sanitizedTarget } : {}),
         };
       }
+    }
+  }
+
+  const playerConvEvent = request.pendingEvents.find(
+    (p) => p.event.kind === 'conversation' && p.event.metadata?.isPlayerDialogue === true,
+  );
+  if (playerConvEvent) {
+    const allowsResearchSideEffect = Boolean(
+      playerConvEvent.event.metadata?.noteId ||
+        playerConvEvent.event.metadata?.contradiction ||
+        playerConvEvent.event.metadata?.explicitTopic ||
+        hasExplicitResearchIntent(playerConvEvent.event.description),
+    );
+    if (!out.replyText && out.thoughtText) {
+      out.replyText = out.thoughtText;
+      delete out.thoughtText;
+    }
+    if (!allowsResearchSideEffect) {
+      if (out.researchNoteAction?.mode === 'create') {
+        delete out.researchNoteAction;
+      }
+      delete out.intention;
+      delete out.investigationAction;
+      delete out.goalAction;
     }
   }
 

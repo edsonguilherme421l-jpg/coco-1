@@ -9,25 +9,25 @@ export function MemoriaView() {
   const supabaseStatus = useMemo(() => getSupabaseConfigStatus(), []);
 
   return (
-    <div className="w-full max-w-6xl mx-auto px-gutter lg:px-space-lg pt-4 pb-28 flex flex-col gap-space-md">
-      <header className="bg-surface-container-low p-space-md lg:p-space-lg rounded-2xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-space-sm">
-        <div className="flex items-center gap-space-sm">
-          <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-primary">
-            <span className="material-symbols-outlined text-[22px]">hub</span>
+    <div className="w-full h-dvh p-2.5 sm:p-3 flex flex-col gap-2 overflow-hidden">
+      <header className="bg-surface-container-low px-3.5 py-2.5 rounded-xl border border-outline-variant/35 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center text-primary shrink-0">
+            <span className="material-symbols-outlined text-[19px]">hub</span>
           </div>
-          <div>
-            <h1 className="font-headline-sm text-headline-sm text-on-surface">
-              Memória em Grafo
+          <div className="min-w-0 flex items-baseline gap-2.5 flex-wrap">
+            <h1 className="font-title-sm text-[16px] text-on-surface truncate">
+              Constelação de Memórias
             </h1>
-            <p className="font-body-sm text-body-sm text-on-surface-variant">
-              {supabaseStatus.modeLabel} · {memoryGraph.nodes.length} nós ·{' '}
+            <p className="font-body-sm text-[12px] text-on-surface-variant font-mono tabular-nums truncate">
+              {supabaseStatus.modeLabel} · {memoryGraph.nodes.length} memórias ·{' '}
               {memoryGraph.edges.length} conexões
             </p>
           </div>
         </div>
       </header>
 
-      <section className="bg-surface-container-low p-space-md rounded-2xl shadow-sm">
+      <section className="flex-1 min-h-0 flex flex-col overflow-hidden">
         <LiveMemoryGraph />
       </section>
     </div>

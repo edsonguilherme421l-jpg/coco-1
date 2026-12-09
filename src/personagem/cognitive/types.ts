@@ -12,6 +12,7 @@ import type {
   CocoResearchNote,
   CocoResearchNoteStatus,
 } from '../mind/types';
+import type { OperationalActivityEntry } from './memoryImportanceGate';
 import type { MemoryEdge, MemoryEdgeRelation, MemoryNode } from '../../memoria/types';
 
 export type CognitivePhase =
@@ -258,6 +259,8 @@ export interface CognitiveCycleResult {
   updatedResearchNoteIds?: string[];
   concludedResearchNoteIds?: string[];
   reopenedResearchNoteIds?: string[];
+  conversationReply?: string;
+  conversationKnowledgeBasis?: 'confirmed_memory' | 'hypothesis' | 'unknown' | 'mixed';
   skippedReason?: 'paused' | 'already_running' | 'cooldown_or_duplicate';
 }
 
@@ -280,6 +283,7 @@ export interface CognitiveEngineSnapshot {
   blockedGoalCounts?: Record<string, number>;
   blockedTargetCounts?: Record<string, number>;
   evolutionHistory?: MemoryEvolutionEvent[];
+  operationalHistory?: OperationalActivityEntry[];
 }
 
 export interface CognitiveAutonomyBridge {
@@ -306,6 +310,8 @@ export interface CentralReasoningRequest {
 }
 
 export interface CentralReasoningResponse {
+  replyText?: string;
+  conversationKnowledgeBasis?: 'confirmed_memory' | 'hypothesis' | 'unknown' | 'mixed';
   thoughtText?: string;
   thoughtSignature?: string;
   hypothesis?: string;

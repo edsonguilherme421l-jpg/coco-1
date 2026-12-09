@@ -26,7 +26,8 @@ import type {
   CognitiveLiveActivity,
   CognitiveThought,
   MemoryEvolutionEvent,
-} from '../personagem/cognitive/types';
+  OperationalActivityEntry,
+} from '../personagem/cognitive/index';
 
 export type SimulationSpeed = 1 | 2;
 
@@ -36,6 +37,15 @@ export interface GraphPulseWindow {
   createdNodeIds: string[];
   updatedNodeIds: string[];
   createdEdgeIds: string[];
+}
+
+export interface ChatTurnBubble {
+  id: string;
+  sender: 'player' | 'coco';
+  text: string;
+  atLabel: string;
+  noteId?: string;
+  knowledgeBasis?: 'confirmed_memory' | 'hypothesis' | 'unknown' | 'mixed';
 }
 
 export interface SimulationState {
@@ -62,9 +72,11 @@ export interface SimulationState {
   activeInvestigations: CocoInvestigation[];
   cognitiveActivity: CognitiveLiveActivity;
   memoryEvolutionHistory: MemoryEvolutionEvent[];
+  operationalHistory: OperationalActivityEntry[];
   recentGraphPulse: GraphPulseWindow;
   notebookBusy: boolean;
   lastConversationReply: string | null;
+  chatHistory: ChatTurnBubble[];
 }
 
 export interface AutonomySyncPayload {
@@ -81,6 +93,7 @@ export interface AutonomySyncPayload {
   activeInvestigations?: CocoInvestigation[];
   cognitiveActivity?: CognitiveLiveActivity;
   memoryEvolutionHistory?: MemoryEvolutionEvent[];
+  operationalHistory?: OperationalActivityEntry[];
   graphPulse?: GraphPulseWindow;
 }
 
@@ -117,6 +130,7 @@ export interface SimulationContextValue {
   selectPoi: (poiId: string | null) => void;
   selectInventoryItem: (itemId: string | null) => void;
   encourageThought: () => void;
+  appendChatTurn: (turn: ChatTurnBubble) => void;
   askCocoInNotebook: (input: {
     message: string;
     noteId?: string;

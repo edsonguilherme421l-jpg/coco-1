@@ -5,6 +5,112 @@ export interface GraphNodePosition {
   y: number;
 }
 
+export type SemanticCategoryId =
+  | 'pensamento'
+  | 'duvida'
+  | 'observacao'
+  | 'hipotese'
+  | 'conhecimento'
+  | 'experiencia';
+
+export interface SemanticCategoryDefinition {
+  id: SemanticCategoryId;
+  label: string;
+  icon: string;
+  color: string;
+  bg: string;
+  starColor: string;
+  glowColor: string;
+  description: string;
+}
+
+export const SEMANTIC_CATEGORIES: Record<SemanticCategoryId, SemanticCategoryDefinition> = {
+  pensamento: {
+    id: 'pensamento',
+    label: 'Pensamento',
+    icon: 'psychology',
+    color: '#6d28d9',
+    bg: '#f3e8ff',
+    starColor: '#c4b5fd',
+    glowColor: 'rgba(196, 181, 253, 0.42)',
+    description: 'Reflexão interna e monólogo de Coco',
+  },
+  duvida: {
+    id: 'duvida',
+    label: 'Dúvida',
+    icon: 'help',
+    color: '#b45309',
+    bg: '#fef3c7',
+    starColor: '#fbbf24',
+    glowColor: 'rgba(251, 191, 36, 0.45)',
+    description: 'Pergunta aberta ou curiosidade não respondida',
+  },
+  observacao: {
+    id: 'observacao',
+    label: 'Observação',
+    icon: 'visibility',
+    color: '#15803d',
+    bg: '#dcfce7',
+    starColor: '#6ee7b7',
+    glowColor: 'rgba(110, 231, 183, 0.42)',
+    description: 'Algo percebido diretamente no mundo 3D',
+  },
+  hipotese: {
+    id: 'hipotese',
+    label: 'Hipótese',
+    icon: 'science',
+    color: '#0369a1',
+    bg: '#e0f2fe',
+    starColor: '#67e8f9',
+    glowColor: 'rgba(103, 232, 249, 0.45)',
+    description: 'Explicação possível ainda não comprovada',
+  },
+  conhecimento: {
+    id: 'conhecimento',
+    label: 'Conhecimento',
+    icon: 'school',
+    color: '#a16207',
+    bg: '#fef9c3',
+    starColor: '#fde047',
+    glowColor: 'rgba(253, 224, 71, 0.52)',
+    description: 'Informação sustentada por evidências suficientes',
+  },
+  experiencia: {
+    id: 'experiencia',
+    label: 'Experiência',
+    icon: 'explore',
+    color: '#c2410c',
+    bg: '#ffedd5',
+    starColor: '#fdba74',
+    glowColor: 'rgba(253, 186, 116, 0.45)',
+    description: 'Acontecimento vivido, tentativa ou descoberta',
+  },
+};
+
+export function getSemanticCategory(node: MemoryNode): SemanticCategoryDefinition {
+  switch (node.type) {
+    case 'thought':
+      return SEMANTIC_CATEGORIES.pensamento;
+    case 'question':
+    case 'curiosity':
+    case 'interest':
+      return SEMANTIC_CATEGORIES.duvida;
+    case 'observation':
+    case 'place':
+    case 'behavior':
+    case 'item':
+    case 'object':
+      return SEMANTIC_CATEGORIES.observacao;
+    case 'hypothesis':
+      return SEMANTIC_CATEGORIES.hipotese;
+    case 'knowledge':
+      return SEMANTIC_CATEGORIES.conhecimento;
+    default:
+      return SEMANTIC_CATEGORIES.experiencia;
+  }
+}
+
+
 export type KnowledgeDomainId =
   | 'natureza'
   | 'seres_vivos'
@@ -450,16 +556,42 @@ function hashSeed(id: string): number {
   return (h >>> 0) / 4294967295;
 }
 
-function hasOverlap(
+const SPATIAL_CELL_SIZE = 112;
+
+function addToSpatialGrid(
+  grid: Map<string, GraphNodePosition[]>,
+  pos: GraphNodePosition,
+): void {
+  const gx = Math.floor(pos.x / SPATIAL_CELL_SIZE);
+  const gy = Math.floor(pos.y / SPATIAL_CELL_SIZE);
+  const key = `${gx}:${gy}`;
+  const bucket = grid.get(key);
+  if (bucket) {
+    bucket.push(pos);
+  } else {
+    grid.set(key, [pos]);
+  }
+}
+
+function hasOverlapInGrid(
   candidate: GraphNodePosition,
-  placed: GraphNodePosition[],
+  grid: Map<string, GraphNodePosition[]>,
   minDist = 112,
 ): boolean {
   const minSq = minDist * minDist;
-  for (let i = 0; i < placed.length; i++) {
-    const dx = candidate.x - placed[i].x;
-    const dy = candidate.y - placed[i].y;
-    if (dx * dx + dy * dy < minSq) return true;
+  const gx = Math.floor(candidate.x / SPATIAL_CELL_SIZE);
+  const gy = Math.floor(candidate.y / SPATIAL_CELL_SIZE);
+
+  for (let dxCell = -1; dxCell <= 1; dxCell++) {
+    for (let dyCell = -1; dyCell <= 1; dyCell++) {
+      const bucket = grid.get(`${gx + dxCell}:${gy + dyCell}`);
+      if (!bucket) continue;
+      for (let i = 0; i < bucket.length; i++) {
+        const dx = candidate.x - bucket[i].x;
+        const dy = candidate.y - bucket[i].y;
+        if (dx * dx + dy * dy < minSq) return true;
+      }
+    }
   }
   return false;
 }
@@ -468,7 +600,7 @@ function hasOverlap(
  * Layout incremental radial com Núcleo Central (Coco) e 5 Grandes Domínios:
  * - Mantém (x, y) de nós preexistentes (sem saltos visuais nem recálculo de todo o grafo).
  * - Posiciona novos nós irradiando organicamente a partir de seu Domínio de Conhecimento primário.
- * - Suporta recolher/expandir domínios.
+ * - Usa grade espacial O(1) para suportar centenas ou milhares de memórias sem travar nem empilhar nós.
  */
 export function computeIncrementalGraphLayout(
   nodes: MemoryNode[],
@@ -476,14 +608,20 @@ export function computeIncrementalGraphLayout(
   previousPositions: Map<string, GraphNodePosition>,
 ): Map<string, GraphNodePosition> {
   const next = new Map<string, GraphNodePosition>();
-  const placedList: GraphNodePosition[] = [];
+  const spatialGrid = new Map<string, GraphNodePosition[]>();
+  let placedCount = 0;
+
+  const markPlaced = (pos: GraphNodePosition) => {
+    addToSpatialGrid(spatialGrid, pos);
+    placedCount += 1;
+  };
 
   // Protege o núcleo central (0, 0) de sobreposições de nós
-  placedList.push({ x: 0, y: 0 });
+  markPlaced({ x: 0, y: 0 });
 
   // Adiciona a posição fixa de cada um dos 5 hubs de domínio
   for (const domain of KNOWLEDGE_DOMAIN_LIST) {
-    placedList.push(domain.hubPos);
+    markPlaced(domain.hubPos);
   }
 
   // 1. Preserva posições de nós já alocados anteriormente
@@ -491,7 +629,7 @@ export function computeIncrementalGraphLayout(
     const existing = previousPositions.get(node.id);
     if (existing) {
       next.set(node.id, existing);
-      placedList.push(existing);
+      markPlaced(existing);
     }
   }
 
@@ -512,9 +650,14 @@ export function computeIncrementalGraphLayout(
     edgesByNode.get(edge.targetId)!.push(edge.sourceId);
   }
 
+  const domainCounts = new Map<KnowledgeDomainId, number>();
+
   for (const node of orderedNew) {
     const primaryDomainId = getPrimaryDomain(node);
     const domainDef = KNOWLEDGE_DOMAINS[primaryDomainId];
+    const domainSlotIdx = domainCounts.get(primaryDomainId) ?? 0;
+    domainCounts.set(primaryDomainId, domainSlotIdx + 1);
+
     const seed = hashSeed(node.id);
     const neighborIds = edgesByNode.get(node.id) ?? [];
     const anchorNeighborPos = neighborIds.map((id) => next.get(id)).find(Boolean);
@@ -531,7 +674,7 @@ export function computeIncrementalGraphLayout(
           x: Math.round(anchorNeighborPos.x + Math.cos(angle) * radius),
           y: Math.round(anchorNeighborPos.y + Math.sin(angle) * radius),
         };
-        if (!hasOverlap(candidate, placedList, 108)) {
+        if (!hasOverlapInGrid(candidate, spatialGrid, 108)) {
           chosen = candidate;
         }
       }
@@ -539,33 +682,492 @@ export function computeIncrementalGraphLayout(
 
     // Se não encontrou perto do vizinho, irradia a partir do Domínio de Conhecimento primário
     if (!chosen) {
-      const baseAngle = domainDef.angle + (seed - 0.5) * 0.95;
-      const baseDistance = 125;
-      for (let step = 0; step < 36 && !chosen; step++) {
-        const radius = baseDistance + Math.floor(step / 4) * 58;
-        const angle = baseAngle + (step % 2 === 0 ? 1 : -1) * (Math.floor(step / 2) * 0.22);
+      const startRing = Math.floor(domainSlotIdx / 8);
+      const baseAngle = domainDef.angle + (seed - 0.5) * 0.98;
+      const baseDistance = 125 + startRing * 36;
+      for (let step = 0; step < 48 && !chosen; step++) {
+        const radius = baseDistance + Math.floor(step / 5) * 58;
+        const angle = baseAngle + (step % 2 === 0 ? 1 : -1) * (Math.floor(step / 2) * 0.19);
         const candidate = {
           x: Math.round(domainDef.hubPos.x + Math.cos(angle) * radius),
           y: Math.round(domainDef.hubPos.y + Math.sin(angle) * radius),
         };
-        if (!hasOverlap(candidate, placedList, 106)) {
+        if (!hasOverlapInGrid(candidate, spatialGrid, 102)) {
           chosen = candidate;
         }
       }
     }
 
-    // Posição de contingência radial
+    // Posição de contingência em espiral aberta por domínio (nunca empilha em um único raio)
     if (!chosen) {
-      const fallbackAngle = domainDef.angle + (seed - 0.5) * 0.6;
+      const spiralRadius = 360 + Math.floor(placedCount / 16) * 72;
+      const fallbackAngle = domainDef.angle + (seed - 0.5) * 1.05;
       chosen = {
-        x: Math.round(Math.cos(fallbackAngle) * 360),
-        y: Math.round(Math.sin(fallbackAngle) * 360),
+        x: Math.round(Math.cos(fallbackAngle) * spiralRadius),
+        y: Math.round(Math.sin(fallbackAngle) * spiralRadius),
       };
     }
 
     next.set(node.id, chosen);
-    placedList.push(chosen);
+    markPlaced(chosen);
   }
 
   return next;
 }
+
+/**
+ * Calcula zoom e pan ideais para enquadrar todos os nós visíveis e os 5 domínios dentro do viewBox (-380 -285 760 570).
+ */
+export function computeConstellationViewportFit(
+  visibleNodes: MemoryNode[],
+  positions: Map<string, GraphNodePosition>,
+): { zoom: number; pan: { x: number; y: number } } {
+  let minX = -220;
+  let maxX = 220;
+  let minY = -220;
+  let maxY = 220;
+
+  for (const dom of KNOWLEDGE_DOMAIN_LIST) {
+    if (dom.hubPos.x < minX) minX = dom.hubPos.x;
+    if (dom.hubPos.x > maxX) maxX = dom.hubPos.x;
+    if (dom.hubPos.y < minY) minY = dom.hubPos.y;
+    if (dom.hubPos.y > maxY) maxY = dom.hubPos.y;
+  }
+
+  for (const node of visibleNodes) {
+    const pos = positions.get(node.id);
+    if (!pos) continue;
+    if (pos.x - 85 < minX) minX = pos.x - 85;
+    if (pos.x + 85 > maxX) maxX = pos.x + 85;
+    if (pos.y - 55 < minY) minY = pos.y - 55;
+    if (pos.y + 55 > maxY) maxY = pos.y + 55;
+  }
+
+  const width = Math.max(240, maxX - minX);
+  const height = Math.max(240, maxY - minY);
+  const fitZoom = Math.min(680 / width, 500 / height);
+  const clampedZoom = Math.max(0.35, Math.min(1.45, Number(fitZoom.toFixed(2))));
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  return {
+    zoom: clampedZoom,
+    pan: {
+      x: Math.round(-cx * clampedZoom),
+      y: Math.round(-cy * clampedZoom),
+    },
+  };
+}
+
+export interface SubcategoryDefinition {
+  id: string;
+  label: string;
+  domainId: KnowledgeDomainId;
+}
+
+export interface DomainSubcategorySummary {
+  key: string;
+  domainId: KnowledgeDomainId;
+  subcategoryId: string;
+  label: string;
+  totalCount: number;
+  filteredCount: number;
+}
+
+export interface MindClusterNode {
+  key: string;
+  domainId: KnowledgeDomainId;
+  subcategoryId: string;
+  label: string;
+  x: number;
+  y: number;
+  totalCount: number;
+  renderedCount: number;
+  hiddenCount: number;
+  isExpanded: boolean;
+  dominantSemantic: SemanticCategoryId;
+  semanticCounts: Record<SemanticCategoryId, number>;
+  sampleNodeIds: string[];
+}
+
+export interface ProgressiveMindScene {
+  clusters: MindClusterNode[];
+  renderedNodes: MemoryNode[];
+  renderedPositions: Map<string, GraphNodePosition>;
+  visibleEdges: MemoryEdge[];
+  subcategoriesByDomain: Record<KnowledgeDomainId, DomainSubcategorySummary[]>;
+  isClusteredMode: boolean;
+}
+
+/**
+ * Classificação puramente visual (somente leitura) de subcategoria dentro do domínio primário.
+ * Nunca altera IDs, tipos ou classificação original do MemoryNode.
+ */
+export function inferMemorySubcategory(
+  node: MemoryNode,
+  primaryDomain?: KnowledgeDomainId,
+): SubcategoryDefinition {
+  const domainId = primaryDomain ?? getPrimaryDomain(node);
+  const hay = `${node.title} ${node.summary} ${node.tags.join(' ')}`.toLowerCase();
+
+  switch (domainId) {
+    case 'natureza': {
+      if (/flor|planta|árvore|arvore|folha|raiz|pétala|petala|semente|pólen|polen|poliniza/i.test(hay)) {
+        return { id: 'flora', label: 'Botânica & Flora', domainId };
+      }
+      if (/riacho|rio|água|agua|correnteza|orvalho|chuva|lago|umidade/i.test(hay)) {
+        return { id: 'aguas', label: 'Águas & Riacho', domainId };
+      }
+      if (/cogumelo|fungo|musgo|esporo|líquen|liquen/i.test(hay)) {
+        return { id: 'fungos', label: 'Fungos & Musgos', domainId };
+      }
+      if (node.type === 'place' || /clareira|bosque|serra|vento|rocha|pedra|solo|trilha|clima/i.test(hay)) {
+        return { id: 'lugares', label: 'Lugares & Clima', domainId };
+      }
+      return { id: 'natureza_geral', label: 'Ambiente Natural', domainId };
+    }
+    case 'seres_vivos': {
+      if (/vagalume|inseto|formiga|abelha|borboleta|besouro|poliniza/i.test(hay)) {
+        return { id: 'insetos', label: 'Insetos & Vagalumes', domainId };
+      }
+      if (/pássaro|passaro|ave|peixe|animal|bicho|criatura|fauna/i.test(hay)) {
+        return { id: 'fauna', label: 'Fauna & Aves', domainId };
+      }
+      if (node.type === 'behavior' || /comportamento|hábito|habito|reflexo|canto|voo/i.test(hay)) {
+        return { id: 'comportamentos', label: 'Comportamentos', domainId };
+      }
+      return { id: 'vida_geral', label: 'Vida Silvestre', domainId };
+    }
+    case 'objetos_materiais': {
+      if (node.type === 'item' || /cristal|relíquia|reliquia|fivela|amuleto|tesouro/i.test(hay)) {
+        return { id: 'reliquias', label: 'Cristais & Relíquias', domainId };
+      }
+      if (node.type === 'collection' || /semente|coleta|amostra|espécime/i.test(hay)) {
+        return { id: 'coletas', label: 'Amostras & Coletas', domainId };
+      }
+      return { id: 'estruturas', label: 'Objetos & Estruturas', domainId };
+    }
+    case 'ideias_conhecimentos': {
+      if (node.type === 'question' || node.type === 'curiosity' || node.type === 'interest') {
+        return { id: 'duvidas', label: 'Dúvidas & Perguntas', domainId };
+      }
+      if (node.type === 'hypothesis') {
+        return { id: 'hipoteses', label: 'Hipóteses & Teorias', domainId };
+      }
+      if (node.type === 'investigation' || node.type === 'goal') {
+        return { id: 'investigacoes', label: 'Investigações', domainId };
+      }
+      if (node.type === 'knowledge') {
+        return { id: 'saberes', label: 'Saberes Consolidados', domainId };
+      }
+      return { id: 'reflexoes', label: 'Conceitos & Reflexões', domainId };
+    }
+    case 'experiencias_relacoes': {
+      if (node.type === 'discovery' || /descoberta|achado/i.test(hay)) {
+        return { id: 'descobertas', label: 'Descobertas de Campo', domainId };
+      }
+      if (node.type === 'conversation' || /conversa|diálogo|dialogo|encontro/i.test(hay)) {
+        return { id: 'dialogos', label: 'Diálogos & Encontros', domainId };
+      }
+      if (node.type === 'notebook' || node.type === 'drawing' || node.type === 'thought') {
+        return { id: 'caderno', label: 'Caderno & Reflexões', domainId };
+      }
+      return { id: 'vivencias', label: 'Vivências & Observações', domainId };
+    }
+  }
+}
+
+export function buildProgressiveMindScene(params: {
+  allNodes: MemoryNode[];
+  allEdges: MemoryEdge[];
+  filteredNodes: MemoryNode[];
+  positions: Map<string, GraphNodePosition>;
+  collapsedDomains: Set<KnowledgeDomainId>;
+  expandedSubcategories: Set<string>;
+  subcategoryLimits: Map<string, number>;
+  selectedNodeId: string | null;
+  highlightedNodeIds: Set<string>;
+  forceExpandAll?: boolean;
+}): ProgressiveMindScene {
+  const {
+    allNodes,
+    allEdges,
+    filteredNodes,
+    positions,
+    collapsedDomains,
+    expandedSubcategories,
+    subcategoryLimits,
+    selectedNodeId,
+    highlightedNodeIds,
+    forceExpandAll = false,
+  } = params;
+
+  const subcategoriesByDomain: Record<KnowledgeDomainId, DomainSubcategorySummary[]> = {
+    natureza: [],
+    seres_vivos: [],
+    objetos_materiais: [],
+    ideias_conhecimentos: [],
+    experiencias_relacoes: [],
+  };
+
+  // Agrupa todos os nós para contagem real por subcategoria
+  const allSubMap = new Map<string, DomainSubcategorySummary>();
+  const nodeSubKeyMap = new Map<string, string>();
+
+  for (const node of allNodes) {
+    const domId = getPrimaryDomain(node);
+    const sub = inferMemorySubcategory(node, domId);
+    const key = `${domId}:${sub.id}`;
+    nodeSubKeyMap.set(node.id, key);
+    let summary = allSubMap.get(key);
+    if (!summary) {
+      summary = {
+        key,
+        domainId: domId,
+        subcategoryId: sub.id,
+        label: sub.label,
+        totalCount: 0,
+        filteredCount: 0,
+      };
+      allSubMap.set(key, summary);
+    }
+    summary.totalCount += 1;
+  }
+
+  // Agrupa nós filtrados por domínio e subcategoria (sem duplicar nós)
+  const filteredBuckets = new Map<string, MemoryNode[]>();
+  for (const node of filteredNodes) {
+    const domId = getPrimaryDomain(node);
+    const sub = inferMemorySubcategory(node, domId);
+    const key = `${domId}:${sub.id}`;
+    nodeSubKeyMap.set(node.id, key);
+    let summary = allSubMap.get(key);
+    if (!summary) {
+      summary = {
+        key,
+        domainId: domId,
+        subcategoryId: sub.id,
+        label: sub.label,
+        totalCount: 0,
+        filteredCount: 0,
+      };
+      allSubMap.set(key, summary);
+    }
+    summary.filteredCount += 1;
+
+    const bucket = filteredBuckets.get(key);
+    if (bucket) {
+      bucket.push(node);
+    } else {
+      filteredBuckets.set(key, [node]);
+    }
+  }
+
+  for (const summary of allSubMap.values()) {
+    subcategoriesByDomain[summary.domainId].push(summary);
+  }
+  for (const domId of Object.keys(subcategoriesByDomain) as KnowledgeDomainId[]) {
+    subcategoriesByDomain[domId].sort((a, b) => b.totalCount - a.totalCount);
+  }
+
+  // Modo agrupado progressivo ativa quando há muitos registros visíveis (> 36)
+  const isClusteredMode = !forceExpandAll && filteredNodes.length > 36;
+
+  // Garante visibilidade imediata do nó selecionado, seus vizinhos e pulsos cognitivos
+  const pinnedIds = new Set<string>(highlightedNodeIds);
+  if (selectedNodeId && !selectedNodeId.startsWith('domain:') && selectedNodeId !== 'coco-core') {
+    pinnedIds.add(selectedNodeId);
+    for (const edge of allEdges) {
+      if (edge.sourceId === selectedNodeId) pinnedIds.add(edge.targetId);
+      if (edge.targetId === selectedNodeId) pinnedIds.add(edge.sourceId);
+    }
+  }
+
+  const clusters: MindClusterNode[] = [];
+  const renderedNodeMap = new Map<string, MemoryNode>();
+  const renderedPositions = new Map<string, GraphNodePosition>();
+
+  for (const domain of KNOWLEDGE_DOMAIN_LIST) {
+    if (collapsedDomains.has(domain.id)) {
+      continue;
+    }
+
+    const domainSubs = subcategoriesByDomain[domain.id].filter(
+      (s) => (filteredBuckets.get(s.key)?.length ?? 0) > 0,
+    );
+
+    const subCount = domainSubs.length;
+    domainSubs.forEach((sub, idx) => {
+      const nodesInSub = filteredBuckets.get(sub.key) ?? [];
+      if (nodesInSub.length === 0) return;
+
+      // Calcula posição orbital limpa do cluster ao redor do hub do domínio
+      const spreadAngle = subCount <= 1 ? 0 : (idx - (subCount - 1) / 2) * 0.56;
+      const clusterAngle = domain.angle + spreadAngle;
+      const clusterDist = 112 + (idx % 2) * 24;
+      const clusterPos = {
+        x: Math.round(domain.hubPos.x + Math.cos(clusterAngle) * clusterDist),
+        y: Math.round(domain.hubPos.y + Math.sin(clusterAngle) * clusterDist),
+      };
+
+      const isExpanded = !isClusteredMode || expandedSubcategories.has(sub.key);
+      const limit = isExpanded
+        ? forceExpandAll
+          ? nodesInSub.length
+          : subcategoryLimits.get(sub.key) ?? 24
+        : 0;
+
+      // Ordena por importância + recência para priorizar memórias marcantes ao expandir
+      const sortedNodes = [...nodesInSub].sort((a, b) => {
+        const aPin = pinnedIds.has(a.id) ? 1 : 0;
+        const bPin = pinnedIds.has(b.id) ? 1 : 0;
+        if (aPin !== bPin) return bPin - aPin;
+        return b.importance - a.importance;
+      });
+
+      const semanticCounts: Record<SemanticCategoryId, number> = {
+        pensamento: 0,
+        duvida: 0,
+        observacao: 0,
+        hipotese: 0,
+        conhecimento: 0,
+        experiencia: 0,
+      };
+      for (const n of nodesInSub) {
+        const cat = getSemanticCategory(n);
+        semanticCounts[cat.id] += 1;
+      }
+
+      let dominantSemantic: SemanticCategoryId = 'observacao';
+      let maxSemCount = -1;
+      for (const [semId, cnt] of Object.entries(semanticCounts) as [SemanticCategoryId, number][]) {
+        if (cnt > maxSemCount) {
+          maxSemCount = cnt;
+          dominantSemantic = semId;
+        }
+      }
+
+      const nodesToRender = new Set<MemoryNode>();
+      if (isExpanded) {
+        for (let i = 0; i < Math.min(limit, sortedNodes.length); i++) {
+          nodesToRender.add(sortedNodes[i]);
+        }
+      }
+      // Sempre renderiza nós pinados (selecionado / vizinho direto / pulso recente)
+      for (const n of sortedNodes) {
+        if (pinnedIds.has(n.id)) {
+          nodesToRender.add(n);
+        }
+      }
+
+      const renderedList = Array.from(nodesToRender);
+
+      if (isClusteredMode) {
+        clusters.push({
+          key: sub.key,
+          domainId: domain.id,
+          subcategoryId: sub.subcategoryId,
+          label: sub.label,
+          x: clusterPos.x,
+          y: clusterPos.y,
+          totalCount: nodesInSub.length,
+          renderedCount: renderedList.length,
+          hiddenCount: Math.max(0, nodesInSub.length - renderedList.length),
+          isExpanded,
+          dominantSemantic,
+          semanticCounts,
+          sampleNodeIds: sortedNodes.slice(0, 3).map((n) => n.id),
+        });
+      }
+
+      // Posiciona nós expandidos em um leque orbital organizado sem sobreposição
+      renderedList.forEach((node, nIdx) => {
+        renderedNodeMap.set(node.id, node);
+        if (!isClusteredMode) {
+          const basePos = positions.get(node.id);
+          if (basePos) {
+            renderedPositions.set(node.id, basePos);
+            return;
+          }
+        }
+        const anchor = isClusteredMode ? clusterPos : domain.hubPos;
+        const ring = Math.floor(nIdx / 8);
+        const slotInRing = nIdx % 8;
+        const totalInRing = Math.min(8, renderedList.length - ring * 8);
+        const arcSpan = Math.min(Math.PI * 1.4, Math.max(0.55, totalInRing * 0.42));
+        const offsetAngle =
+          totalInRing <= 1 ? 0 : (slotInRing / (totalInRing - 1) - 0.5) * arcSpan;
+        const nodeAngle = clusterAngle + offsetAngle;
+        const nodeDist = (isClusteredMode ? 88 : 122) + ring * 68;
+        renderedPositions.set(node.id, {
+          x: Math.round(anchor.x + Math.cos(nodeAngle) * nodeDist),
+          y: Math.round(anchor.y + Math.sin(nodeAngle) * nodeDist),
+        });
+      });
+    });
+  }
+
+  const renderedNodes = Array.from(renderedNodeMap.values());
+  const renderedIdSet = new Set(renderedNodes.map((n) => n.id));
+  const visibleEdges = allEdges.filter(
+    (edge) => renderedIdSet.has(edge.sourceId) && renderedIdSet.has(edge.targetId),
+  );
+
+  return {
+    clusters,
+    renderedNodes,
+    renderedPositions,
+    visibleEdges,
+    subcategoriesByDomain,
+    isClusteredMode,
+  };
+}
+
+export function computeProgressiveViewportFit(
+  clusters: MindClusterNode[],
+  renderedPositions: Map<string, GraphNodePosition>,
+): { zoom: number; pan: { x: number; y: number } } {
+  let minX = -240;
+  let maxX = 240;
+  let minY = -240;
+  let maxY = 240;
+
+  for (const dom of KNOWLEDGE_DOMAIN_LIST) {
+    if (dom.hubPos.x - 50 < minX) minX = dom.hubPos.x - 50;
+    if (dom.hubPos.x + 50 > maxX) maxX = dom.hubPos.x + 50;
+    if (dom.hubPos.y - 50 < minY) minY = dom.hubPos.y - 50;
+    if (dom.hubPos.y + 50 > maxY) maxY = dom.hubPos.y + 50;
+  }
+
+  for (const cluster of clusters) {
+    if (cluster.x - 75 < minX) minX = cluster.x - 75;
+    if (cluster.x + 75 > maxX) maxX = cluster.x + 75;
+    if (cluster.y - 50 < minY) minY = cluster.y - 50;
+    if (cluster.y + 50 > maxY) maxY = cluster.y + 50;
+  }
+
+  for (const pos of renderedPositions.values()) {
+    if (pos.x - 75 < minX) minX = pos.x - 75;
+    if (pos.x + 75 > maxX) maxX = pos.x + 75;
+    if (pos.y - 50 < minY) minY = pos.y - 50;
+    if (pos.y + 50 > maxY) maxY = pos.y + 50;
+  }
+
+  const width = Math.max(260, maxX - minX);
+  const height = Math.max(240, maxY - minY);
+  const fitZoom = Math.min(720 / width, 540 / height);
+  const clampedZoom = Math.max(0.35, Math.min(1.35, Number(fitZoom.toFixed(2))));
+
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+
+  return {
+    zoom: clampedZoom,
+    pan: {
+      x: Math.round(-cx * clampedZoom),
+      y: Math.round(-cy * clampedZoom),
+    },
+  };
+}
+

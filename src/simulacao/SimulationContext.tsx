@@ -16,8 +16,10 @@ import {
 } from '../personagem/cocoData';
 import { InMemoryGraphRepository } from '../memoria/memoryRepository';
 import {
+  loadLocalChatHistory,
   loadLocalMemoryGraph,
   loadLocalRuntime,
+  saveLocalChatHistory,
   saveLocalMemoryGraph,
   saveLocalRuntime,
 } from '../memoria/localBrowserPersistence';
@@ -34,6 +36,7 @@ import {
 } from '../personagem/cognitive';
 import type {
   AutonomySyncPayload,
+  ChatTurnBubble,
   CognitiveNotebookBridge,
   GraphPulseWindow,
   SessionCognitiveRuntimeCache,
@@ -107,6 +110,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
 
   const [state, setState] = useState<SimulationState>(() => {
     const cached = sessionRuntimeRef.current;
+    const restoredChat = loadLocalChatHistory();
+    const lastCocoTurn = [...restoredChat].reverse().find((t) => t.sender === 'coco');
     return {
       isPaused: false,
       speed: 1,
@@ -134,9 +139,11 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         ) ?? [],
       cognitiveActivity: INITIAL_LIVE_ACTIVITY,
       memoryEvolutionHistory: cached.cognitiveState?.evolutionHistory ?? [],
+      operationalHistory: cached.cognitiveState?.operationalHistory ?? [],
       recentGraphPulse: EMPTY_GRAPH_PULSE,
       notebookBusy: false,
-      lastConversationReply: null,
+      lastConversationReply: lastCocoTurn?.text ?? null,
+      chatHistory: restoredChat,
     };
   });
 
@@ -228,6 +235,17 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const appendChatTurn = useCallback((turn: ChatTurnBubble) => {
+    setState((prev) => {
+      const nextHistory = [...prev.chatHistory, turn].slice(-40);
+      saveLocalChatHistory(nextHistory);
+      return {
+        ...prev,
+        chatHistory: nextHistory,
+      };
+    });
+  }, []);
+
   const syncAutonomyState = useCallback((payload: AutonomySyncPayload) => {
     setState((prev) => {
       const nextThought =
@@ -269,6 +287,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         activeInvestigations: payload.activeInvestigations ?? prev.activeInvestigations,
         cognitiveActivity: payload.cognitiveActivity ?? prev.cognitiveActivity,
         memoryEvolutionHistory: payload.memoryEvolutionHistory ?? prev.memoryEvolutionHistory,
+        operationalHistory: payload.operationalHistory ?? prev.operationalHistory,
         recentGraphPulse: payload.graphPulse ?? prev.recentGraphPulse,
       };
     });
@@ -318,6 +337,9 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         } else {
           await persistence.flushAll();
         }
+        const isConversationCycle =
+          result?.trigger === 'conversation' ||
+          result?.processedEvents.some((ev) => ev.metadata?.isPlayerDialogue === true);
         setState((prev) => ({
           ...prev,
           memoryGraph: activeMemoryRepo.getState(),
@@ -329,6 +351,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
           ),
           cognitiveActivity: engine.getLiveActivity(),
           memoryEvolutionHistory: engine.getEvolutionHistory(),
+          operationalHistory: engine.getOperationalHistory(),
           recentGraphPulse: result
             ? {
                 atMs: Date.now(),
@@ -338,15 +361,19 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
                 createdEdgeIds: result.createdEdgeIds ?? [],
               }
             : prev.recentGraphPulse,
-          lastConversationReply: result?.thought?.text ?? prev.lastConversationReply,
-          thought: result?.thought?.text
-            ? {
-                ...prev.thought,
-                id: `thought-conv-${Date.now()}`,
-                quote: result.thought.text,
-                updatedAgoLabel: 'agora mesmo',
-              }
-            : prev.thought,
+          lastConversationReply:
+            result?.conversationReply ??
+            (isConversationCycle ? result?.thought?.text : undefined) ??
+            prev.lastConversationReply,
+          thought:
+            !isConversationCycle && result?.thought?.text
+              ? {
+                  ...prev.thought,
+                  id: `thought-conv-${Date.now()}`,
+                  quote: result.thought.text,
+                  updatedAgoLabel: 'agora mesmo',
+                }
+              : prev.thought,
         }));
         return result;
       } finally {
@@ -373,7 +400,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
           const result = await bridge.discuss({ ...input, message: trimmed });
           setState((prev) => ({
             ...prev,
-            lastConversationReply: result.thought?.text ?? prev.lastConversationReply,
+            lastConversationReply:
+              result.conversationReply ?? result.thought?.text ?? prev.lastConversationReply,
           }));
           return result;
         }
@@ -399,7 +427,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
           const result = await bridge.studyNote(noteId);
           setState((prev) => ({
             ...prev,
-            lastConversationReply: result?.thought?.text ?? prev.lastConversationReply,
+            lastConversationReply:
+              result?.conversationReply ?? result?.thought?.text ?? prev.lastConversationReply,
           }));
           return result;
         }
@@ -460,6 +489,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectPoi,
       selectInventoryItem,
       encourageThought,
+      appendChatTurn,
       askCocoInNotebook,
       studyResearchNoteInNotebook,
       syncAutonomyState,
@@ -484,6 +514,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       selectPoi,
       selectInventoryItem,
       encourageThought,
+      appendChatTurn,
       askCocoInNotebook,
       studyResearchNoteInNotebook,
       syncAutonomyState,

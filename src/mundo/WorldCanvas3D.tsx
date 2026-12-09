@@ -596,8 +596,11 @@ export function WorldCanvas3D({
             cognitiveActivity: activity,
           });
         },
-        onThoughtGenerated: (thought) => {
+        onThoughtGenerated: (thought, cycleResult) => {
           if (isDisposed || !autonomyEngine || !cognitiveEngine) return;
+          const isConversationCycle =
+            cycleResult.trigger === 'conversation' ||
+            cycleResult.processedEvents.some((ev) => ev.metadata?.isPlayerDialogue === true);
           const snap = autonomyEngine.getSnapshot();
           const mindSnap = cocoMind.getState();
           syncAutonomyStateRef.current({
@@ -606,7 +609,7 @@ export function WorldCanvas3D({
             currentActionText: snap.currentActionText,
             zoneLabel: snap.zoneLabel,
             vitals: snap.vitals,
-            thoughtQuote: thought.text,
+            ...(isConversationCycle ? {} : { thoughtQuote: thought.text }),
             memoryGraph: activeMemoryRepo.getState(),
             researchNotes: cocoMind.getResearchNotes(),
             recentThoughts: cognitiveEngine.getRecentThoughts(),
@@ -616,6 +619,7 @@ export function WorldCanvas3D({
             ),
             cognitiveActivity: cognitiveEngine.getLiveActivity(),
             memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+            operationalHistory: cognitiveEngine.getOperationalHistory(),
           });
         },
         onCycleCompleted: (cycleResult) => {
@@ -654,6 +658,7 @@ export function WorldCanvas3D({
               ),
               cognitiveActivity: cognitiveEngine.getLiveActivity(),
               memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+              operationalHistory: cognitiveEngine.getOperationalHistory(),
               graphPulse: {
                 atMs: Date.now(),
                 recalledNodeIds: cycleResult.recalledNodeIds ?? [],
@@ -729,6 +734,7 @@ export function WorldCanvas3D({
         ),
         cognitiveActivity: cognitiveEngine.getLiveActivity(),
         memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+        operationalHistory: cognitiveEngine.getOperationalHistory(),
       });
       void cognitiveEngine.runCycle({ kind: 'light', trigger: 'resumption' });
 
