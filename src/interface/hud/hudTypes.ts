@@ -12,6 +12,8 @@ export interface HudMenuItem {
   label: string;
   title: string;
   icon: string;
+  /** Sprite Kenney (CC0) exibido no dock e no cabeçalho do painel. */
+  sprite: string;
   tooltip: string;
   size: 'compact' | 'wide';
 }
@@ -22,6 +24,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Mente',
     title: 'Mente e Atividade Cognitiva',
     icon: 'psychology',
+    sprite: '/assets/kenney/icon-target.svg',
     tooltip: 'Pensamentos, atividade cognitiva e diário',
     size: 'compact',
   },
@@ -30,6 +33,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Caderno',
     title: 'Caderno de Pesquisas',
     icon: 'menu_book',
+    sprite: '/assets/kenney/icon-menu-list.svg',
     tooltip: 'Dúvidas, pesquisas e anotações autônomas',
     size: 'wide',
   },
@@ -38,6 +42,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Memória',
     title: 'Grafo de Memória Vivo',
     icon: 'hub',
+    sprite: '/assets/kenney/icon-star.svg',
     tooltip: 'Grafo de memória vivo e evolução',
     size: 'wide',
   },
@@ -46,6 +51,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Sacola',
     title: 'Sacola de Descobertas',
     icon: 'backpack',
+    sprite: '/assets/kenney/icon-basket.svg',
     tooltip: 'Descobertas e objetos coletados',
     size: 'compact',
   },
@@ -54,6 +60,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Conversar',
     title: 'Conversar com Coco',
     icon: 'forum',
+    sprite: '/assets/kenney/icon-information.svg',
     tooltip: 'Diálogo direto com Coco',
     size: 'compact',
   },
@@ -62,6 +69,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Biblioteca',
     title: 'Biblioteca Silvestre',
     icon: 'local_library',
+    sprite: '/assets/kenney/icon-trophy.svg',
     tooltip: 'Conhecimentos e espécimes catalogados',
     size: 'compact',
   },
@@ -70,6 +78,7 @@ export const HUD_MENU_ITEMS: readonly HudMenuItem[] = [
     label: 'Opções',
     title: 'Opções e Controles',
     icon: 'tune',
+    sprite: '/assets/kenney/icon-gear.svg',
     tooltip: 'Configurações, câmera, velocidade e foto',
     size: 'compact',
   },

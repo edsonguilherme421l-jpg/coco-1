@@ -4,6 +4,7 @@ import { LiveMemoryGraph } from '../components/LiveMemoryGraph';
 import { ResearchNotebookPanel } from '../components/ResearchNotebookPanel';
 import { ConversationChatPanel } from '../components/ConversationChatPanel';
 import { DiscoveryBoardModal } from '../components/DiscoveryBoardModal';
+import { KenneySprite } from '../components/KenneySprite';
 import {
   HUD_MENU_ITEMS,
   resolveNextHudPanel,
@@ -80,6 +81,7 @@ export function WorldHudOverlay() {
             alt="Avatar 3D de Coco"
             className="w-9 h-9 rounded-xl object-cover ring-1 ring-primary/30 shrink-0"
           />
+          <KenneySprite src="/assets/kenney/compass-north.svg" className="w-5 h-5 hidden sm:block" />
           <div className="min-w-0 flex flex-col">
             <div className="flex items-center gap-1.5 text-[11px] font-label-sm">
               <span className="font-bold tracking-wide text-primary">COCO</span>
@@ -171,9 +173,7 @@ export function WorldHudOverlay() {
               </button>
               <span className="text-outline-variant hidden sm:inline" aria-hidden="true">·</span>
               <div className="hidden sm:flex items-center gap-2 min-w-0">
-                <span className="material-symbols-outlined text-[20px] text-primary shrink-0">
-                  {activeMeta.icon}
-                </span>
+                <KenneySprite src={activeMeta.sprite} fallbackIcon={activeMeta.icon} className="w-5 h-5" />
                 <h2 className="font-title-sm text-[15px] text-on-surface truncate">
                   {activeMeta.title}
                 </h2>
@@ -211,9 +211,7 @@ export function WorldHudOverlay() {
               {/* Cabeçalho do mini-menu */}
               <header className="px-3.5 py-2 bg-surface-container-low/90 border-b border-outline-variant/30 flex items-center justify-between gap-3 shrink-0">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="material-symbols-outlined text-[20px] text-primary shrink-0">
-                    {activeMeta.icon}
-                  </span>
+                  <KenneySprite src={activeMeta.sprite} fallbackIcon={activeMeta.icon} className="w-5 h-5" />
                   <h2 className="font-title-sm text-[14px] text-on-surface truncate">
                     {activeMeta.title}
                   </h2>
@@ -298,9 +296,11 @@ export function WorldHudOverlay() {
                   : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
               }`}
             >
-              <span className="material-symbols-outlined text-[19px] shrink-0">
-                {item.icon}
-              </span>
+              <KenneySprite
+                src={item.sprite}
+                fallbackIcon={item.icon}
+                className={`w-[19px] h-[19px] ${isSelected ? 'brightness-0 invert' : ''}`}
+              />
               <span>{item.label}</span>
             </button>
           );
