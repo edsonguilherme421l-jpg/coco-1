@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useSimulation } from '../../simulacao/SimulationContext';
+import { KenneySprite } from './KenneySprite';
 import {
   COCO_EVIDENCE_SOURCE_LABELS,
   COCO_HYPOTHESIS_ORIGIN_LABELS,
@@ -27,12 +28,13 @@ const BOARD_TABS: readonly {
   id: DiscoveryBoardTab;
   label: string;
   icon: string;
+  sprite: string;
 }[] = [
-  { id: 'in_progress', label: 'Pesquisas em andamento', icon: 'science' },
-  { id: 'hypotheses', label: 'Hipóteses', icon: 'psychology_alt' },
-  { id: 'evidence', label: 'Observações e evidências', icon: 'fact_check' },
-  { id: 'discoveries', label: 'Descobertas', icon: 'workspace_premium' },
-  { id: 'ideas', label: 'Novas ideias', icon: 'lightbulb' },
+  { id: 'in_progress', label: 'Pesquisas em andamento', icon: 'science', sprite: '/assets/kenney/icon-zoom.svg' },
+  { id: 'hypotheses', label: 'Hipóteses', icon: 'psychology_alt', sprite: '/assets/kenney/icon-question.svg' },
+  { id: 'evidence', label: 'Observações e evidências', icon: 'fact_check', sprite: '/assets/kenney/icon-checkmark.svg' },
+  { id: 'discoveries', label: 'Descobertas', icon: 'workspace_premium', sprite: '/assets/kenney/icon-medal.svg' },
+  { id: 'ideas', label: 'Novas ideias', icon: 'lightbulb', sprite: '/assets/kenney/icon-exclamation.svg' },
 ];
 
 const HYPOTHESIS_ORIGINS: readonly CocoHypothesisOrigin[] = [
@@ -390,9 +392,7 @@ export function DiscoveryBoardModal({ onInspectMemoryNode }: DiscoveryBoardModal
         <header className="px-4 sm:px-6 py-3.5 bg-[#f2e8d4] border-b border-[#7b5735]/25 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="min-w-0 flex flex-col gap-0.5">
             <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[22px] text-secondary shrink-0">
-                science
-              </span>
+              <KenneySprite src="/assets/kenney/star-yellow.svg" fallbackIcon="science" className="w-5 h-5" />
               <h2 className="font-title-md text-[18px] sm:text-[20px] text-on-surface truncate">
                 Quadro de Descobertas
               </h2>
@@ -412,7 +412,7 @@ export function DiscoveryBoardModal({ onInspectMemoryNode }: DiscoveryBoardModal
             aria-label="Fechar Quadro de Descobertas"
             className="min-h-[40px] px-4 py-2 rounded-xl bg-surface-container-lowest hover:bg-[#e7deca] text-on-surface border border-[#7b5735]/30 font-label-md text-[13px] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
-            <span className="material-symbols-outlined text-[18px]">close</span>
+            <KenneySprite src="/assets/kenney/icon-home.svg" fallbackIcon="close" className="w-[18px] h-[18px]" />
             <span>Voltar ao bosque</span>
           </button>
         </header>
@@ -441,9 +441,11 @@ export function DiscoveryBoardModal({ onInspectMemoryNode }: DiscoveryBoardModal
                     : 'bg-surface-container-lowest/80 text-on-surface-variant hover:bg-surface-container-lowest hover:text-on-surface border border-outline-variant/40'
                 }`}
               >
-                <span className="material-symbols-outlined text-[17px] shrink-0">
-                  {tab.icon}
-                </span>
+                <KenneySprite
+                  src={tab.sprite}
+                  fallbackIcon={tab.icon}
+                  className={`w-[17px] h-[17px] ${isSelected ? 'brightness-0 invert' : ''}`}
+                />
                 <span>{tab.label}</span>
                 <span
                   className={`font-mono text-[11px] tabular-nums ${

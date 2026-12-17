@@ -1,5 +1,13 @@
 import { MAX_INVENTORY_SLOTS } from '../../../personagem/cocoData';
 import { useSimulation } from '../../../simulacao/SimulationContext';
+import { KenneySprite } from '../../components/KenneySprite';
+
+/** Sprite Kenney (CC0) por item conhecido; itens novos caem no ícone Material. */
+const ITEM_SPRITES: Record<string, string> = {
+  'item-castanha-sol': '/assets/kenney/star-yellow.svg',
+  'item-seiva-clara': '/assets/kenney/jewel-white.svg',
+  'item-cristal-rio': '/assets/kenney/jewel-yellow.svg',
+};
 
 export function SacolaPanel() {
   const { state, selectInventoryItem } = useSimulation();
@@ -39,14 +47,21 @@ export function SacolaPanel() {
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconColor}`}
               >
-                <span className="material-symbols-outlined text-[22px]">
-                  {item.icon}
-                </span>
+                {ITEM_SPRITES[item.id] ? (
+                  <KenneySprite src={ITEM_SPRITES[item.id]} fallbackIcon={item.icon} className="w-5 h-5" />
+                ) : (
+                  <span className="material-symbols-outlined text-[22px]">
+                    {item.icon}
+                  </span>
+                )}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant">
-                  <span className="font-label-sm text-secondary">
+                  <span className="font-label-sm text-secondary flex items-center gap-1">
                     {item.rarity} · {item.quantityLabel}
+                    {item.isNew && (
+                      <KenneySprite src="/assets/kenney/exclamation-yellow.svg" className="w-3.5 h-3.5" />
+                    )}
                   </span>
                 </div>
                 <h3 className="font-title-sm text-[14px] text-on-surface truncate">
@@ -65,9 +80,7 @@ export function SacolaPanel() {
             key={`empty-${index}`}
             className="p-3 rounded-xl bg-surface-container/40 border border-dashed border-outline-variant flex items-center justify-center text-center min-h-[76px] gap-1.5"
           >
-            <span className="material-symbols-outlined text-outline-variant text-[18px]">
-              add_circle_outline
-            </span>
+            <KenneySprite src="/assets/kenney/hexagon-brown.svg" fallbackIcon="add_circle_outline" className="w-5 h-5 opacity-70" />
             <span className="font-label-sm text-[12px] text-outline-variant">
               Espaço livre
             </span>
