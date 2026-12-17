@@ -22,6 +22,7 @@ import {
   normalizeCognitiveText,
   scoreTextMatch,
 } from './conversationHelpers';
+import { evaluateDiscoveryBoardNeed } from './boardNeedEvaluator';
 import type { CentralReasoningRequest, CentralReasoningResponse } from './types';
 
 /**
@@ -1114,6 +1115,39 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
         },
         // Pensamentos durante descanso continuam no fluxo de pensamentos (thoughtText),
         // mas não criam nós permanentes no grafo de memórias.
+      };
+    }
+
+    // 2b. Uso autônomo do Quadro de Descobertas (Situações A, B, C; evita loop em D)
+    const boardNeed = evaluateDiscoveryBoardNeed({
+      mindState,
+      cycleNumber,
+      tracker: request.boardTracker,
+      blockedTargetCounts,
+      currentTargetId: worldContext.currentTargetId,
+    });
+    if (
+      boardNeed &&
+      (boardNeed.reason === 'contradiction' ||
+        boardNeed.reason === 'new_discovery' ||
+        (boardNeed.reason === 'paused_study' &&
+          (activeInvestigations.length === 0 || cycleKind === 'deep')))
+    ) {
+      return {
+        thoughtText: boardNeed.thoughtText,
+        thoughtSignature: `board-need:${boardNeed.reason}:${boardNeed.noteId ?? boardNeed.investigationId ?? boardNeed.topic}`,
+        intention: {
+          type: 'investigate_target',
+          summary: boardNeed.summary,
+          reason: boardNeed.thoughtText,
+          priority: boardNeed.priority,
+          targetId: 'quadro-de-campo',
+          topicHint: boardNeed.topic,
+          zoneHint: 'Canto de Estudos da Clareira',
+          investigationId: boardNeed.investigationId,
+          expiresAfterCycles: 3,
+          allowRevisit: true,
+        },
       };
     }
 

@@ -7,7 +7,7 @@ interface MentePanelProps {
 }
 
 export function MentePanel({ onOpenPanel, onInspectMemoryNode }: MentePanelProps) {
-  const { state, encourageThought } = useSimulation();
+  const { state, encourageThought, openDiscoveryBoard } = useSimulation();
   const {
     explorer,
     thought,
@@ -164,15 +164,24 @@ export function MentePanel({ onOpenPanel, onInspectMemoryNode }: MentePanelProps
                 <span className="font-label-sm text-[11px] text-on-surface-variant">
                   Investigações ativas ({activeInvestigations.length})
                 </span>
-                {onOpenPanel && (
+                <div className="flex items-center gap-2.5">
                   <button
                     type="button"
-                    onClick={() => onOpenPanel('caderno')}
-                    className="font-label-sm text-[11px] text-primary hover:underline cursor-pointer"
+                    onClick={() => openDiscoveryBoard(null)}
+                    className="font-label-sm text-[11px] text-secondary hover:underline cursor-pointer whitespace-nowrap"
                   >
-                    Abrir Caderno
+                    Abrir Quadro
                   </button>
-                )}
+                  {onOpenPanel && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPanel('caderno')}
+                      className="font-label-sm text-[11px] text-primary hover:underline cursor-pointer whitespace-nowrap"
+                    >
+                      Abrir Caderno
+                    </button>
+                  )}
+                </div>
               </div>
               {activeInvestigations.length === 0 ? (
                 <p className="font-body-sm text-[12px] text-on-surface-variant">

@@ -17,8 +17,13 @@ import type {
   CocoVitalsSnapshot,
 } from '../personagem/autonomy/types';
 import type {
+  CocoBoardEvidence,
+  CocoBoardHypothesis,
+  CocoEvidenceSource,
   CocoGoal,
+  CocoHypothesisOrigin,
   CocoInvestigation,
+  CocoOpenQuestion,
   CocoResearchNote,
 } from '../personagem/mind/types';
 import type {
@@ -67,6 +72,7 @@ export interface SimulationState {
   inventory: InventoryItem[];
   memoryGraph: MemoryGraphState;
   researchNotes: CocoResearchNote[];
+  openQuestions: CocoOpenQuestion[];
   recentThoughts: CognitiveThought[];
   activeGoals: CocoGoal[];
   activeInvestigations: CocoInvestigation[];
@@ -75,6 +81,8 @@ export interface SimulationState {
   operationalHistory: OperationalActivityEntry[];
   recentGraphPulse: GraphPulseWindow;
   notebookBusy: boolean;
+  discoveryBoardOpen: boolean;
+  discoveryBoardSelectedNoteId: string | null;
   lastConversationReply: string | null;
   chatHistory: ChatTurnBubble[];
 }
@@ -88,6 +96,7 @@ export interface AutonomySyncPayload {
   thoughtQuote?: string | null;
   memoryGraph?: MemoryGraphState;
   researchNotes?: CocoResearchNote[];
+  openQuestions?: CocoOpenQuestion[];
   recentThoughts?: CognitiveThought[];
   activeGoals?: CocoGoal[];
   activeInvestigations?: CocoInvestigation[];
@@ -110,6 +119,32 @@ export interface CognitiveNotebookBridge {
     contradiction?: boolean;
   }) => Promise<CognitiveCycleResult>;
   studyNote: (noteId: string) => Promise<CognitiveCycleResult | null>;
+  consultBoard: (reason?: string) => void;
+  recordBoardIdea: (input: {
+    question: string;
+    context?: string;
+    topic?: string;
+    suggestedBy?: 'player' | 'coco';
+  }) => { question: CocoOpenQuestion; note: CocoResearchNote; nodeId?: string } | null;
+  recordBoardHypothesis: (input: {
+    noteId?: string;
+    topic?: string;
+    text: string;
+    origin?: CocoHypothesisOrigin;
+  }) => { note: CocoResearchNote; hypothesis: CocoBoardHypothesis; nodeId?: string } | null;
+  recordBoardEvidence: (input: {
+    noteId: string;
+    text: string;
+    source: CocoEvidenceSource;
+    kind?: 'observation' | 'evidence';
+    hypothesisId?: string;
+    contradicts?: boolean;
+  }) => {
+    note: CocoResearchNote;
+    evidence: CocoBoardEvidence;
+    reopened: boolean;
+    nodeId?: string;
+  } | null;
 }
 
 export interface SimulationContextValue {
@@ -138,6 +173,33 @@ export interface SimulationContextValue {
     contradiction?: boolean;
   }) => Promise<CognitiveCycleResult | null>;
   studyResearchNoteInNotebook: (noteId: string) => Promise<CognitiveCycleResult | null>;
+  openDiscoveryBoard: (noteId?: string | null) => void;
+  closeDiscoveryBoard: () => void;
+  recordBoardIdea: (input: {
+    question: string;
+    context?: string;
+    topic?: string;
+    suggestedBy?: 'player' | 'coco';
+  }) => Promise<{ question: CocoOpenQuestion; note: CocoResearchNote; nodeId?: string } | null>;
+  recordBoardHypothesis: (input: {
+    noteId?: string;
+    topic?: string;
+    text: string;
+    origin?: CocoHypothesisOrigin;
+  }) => Promise<{ note: CocoResearchNote; hypothesis: CocoBoardHypothesis; nodeId?: string } | null>;
+  recordBoardEvidence: (input: {
+    noteId: string;
+    text: string;
+    source: CocoEvidenceSource;
+    kind?: 'observation' | 'evidence';
+    hypothesisId?: string;
+    contradicts?: boolean;
+  }) => Promise<{
+    note: CocoResearchNote;
+    evidence: CocoBoardEvidence;
+    reopened: boolean;
+    nodeId?: string;
+  } | null>;
   syncAutonomyState: (payload: AutonomySyncPayload) => void;
   triggerCapturePreview: () => void;
   clearCapturePreview: () => void;

@@ -131,6 +131,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       inventory: INITIAL_INVENTORY_ITEMS,
       memoryGraph: repository.getState(),
       researchNotes: cached.mindState?.interests?.researchNotes ?? [],
+      openQuestions: cached.mindState?.interests?.openQuestions ?? [],
       recentThoughts: cached.cognitiveState?.recentThoughts ?? [],
       activeGoals: cached.mindState?.goals?.filter((g) => g.status === 'active' || g.status === 'pending') ?? [],
       activeInvestigations:
@@ -142,6 +143,8 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       operationalHistory: cached.cognitiveState?.operationalHistory ?? [],
       recentGraphPulse: EMPTY_GRAPH_PULSE,
       notebookBusy: false,
+      discoveryBoardOpen: false,
+      discoveryBoardSelectedNoteId: null,
       lastConversationReply: lastCocoTurn?.text ?? null,
       chatHistory: restoredChat,
     };
@@ -282,6 +285,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         thought: nextThought,
         memoryGraph: payload.memoryGraph ?? prev.memoryGraph,
         researchNotes: payload.researchNotes ?? prev.researchNotes,
+        openQuestions: payload.openQuestions ?? prev.openQuestions,
         recentThoughts: payload.recentThoughts ?? prev.recentThoughts,
         activeGoals: payload.activeGoals ?? prev.activeGoals,
         activeInvestigations: payload.activeInvestigations ?? prev.activeInvestigations,
@@ -344,6 +348,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
           ...prev,
           memoryGraph: activeMemoryRepo.getState(),
           researchNotes: mind.getResearchNotes(),
+          openQuestions: nextMindState.interests.openQuestions,
           recentThoughts: engine.getRecentThoughts(),
           activeGoals: nextMindState.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
           activeInvestigations: nextMindState.interests.investigations.filter(
@@ -376,6 +381,69 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
               : prev.thought,
         }));
         return result;
+      } finally {
+        persistence.dispose();
+      }
+    },
+    [repository, saveSessionRuntime],
+  );
+
+  const runUnmountedBoardAction = useCallback(
+    async <T,>(runner: (engine: CocoCognitiveEngine) => T): Promise<T> => {
+      const mind = new PersistentCocoMind();
+      const persistence = new CocoMindPersistence(mind, {
+        repositoryFactory: () => createSupabaseCocoMindRepository(),
+        startupTimeoutMs: 2500,
+      });
+      mind.setPersistence(persistence);
+      try {
+        await persistence.ready;
+      } catch {
+        /* fallback local */
+      }
+      const activeRepo = persistence.getRepository();
+      if (!activeRepo && sessionRuntimeRef.current.mindState) {
+        mind.restoreState(sessionRuntimeRef.current.mindState);
+      }
+      const activeMemoryRepo = activeRepo ?? repository;
+      const engine = new CocoCognitiveEngine({
+        mind,
+        memoryRepository: activeMemoryRepo,
+        intelligencePort: new GeminiIntelligenceAdapter(),
+        notebookPort:
+          activeRepo && 'record' in activeRepo
+            ? (activeRepo as import('../personagem/mind/ports').CocoNotebookPort)
+            : undefined,
+      });
+      if (sessionRuntimeRef.current.cognitiveState) {
+        engine.restoreState(sessionRuntimeRef.current.cognitiveState);
+      }
+      try {
+        const value = runner(engine);
+        const nextMindState = mind.getState();
+        const nextCognitiveState = engine.exportState();
+        if (!activeRepo) {
+          saveSessionRuntime({
+            mindState: nextMindState,
+            cognitiveState: nextCognitiveState,
+          });
+        } else {
+          await persistence.flushAll();
+        }
+        setState((prev) => ({
+          ...prev,
+          memoryGraph: activeMemoryRepo.getState(),
+          researchNotes: mind.getResearchNotes(),
+          openQuestions: nextMindState.interests.openQuestions,
+          activeGoals: nextMindState.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
+          activeInvestigations: nextMindState.interests.investigations.filter(
+            (inv) => inv.status === 'active' || inv.status === 'paused',
+          ),
+          cognitiveActivity: engine.getLiveActivity(),
+          memoryEvolutionHistory: engine.getEvolutionHistory(),
+          operationalHistory: engine.getOperationalHistory(),
+        }));
+        return value;
       } finally {
         persistence.dispose();
       }
@@ -443,6 +511,73 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
     [runUnmountedCognitiveTurn],
   );
 
+  const openDiscoveryBoard = useCallback((noteId?: string | null) => {
+    cognitiveBridgeRef.current?.consultBoard('Jogador abriu o Quadro de Descobertas no bosque.');
+    setState((prev) => ({
+      ...prev,
+      discoveryBoardOpen: true,
+      discoveryBoardSelectedNoteId:
+        noteId !== undefined ? noteId : prev.discoveryBoardSelectedNoteId,
+    }));
+  }, []);
+
+  const closeDiscoveryBoard = useCallback(() => {
+    setState((prev) => ({
+      ...prev,
+      discoveryBoardOpen: false,
+    }));
+  }, []);
+
+  const recordBoardIdea = useCallback(
+    async (input: {
+      question: string;
+      context?: string;
+      topic?: string;
+      suggestedBy?: 'player' | 'coco';
+    }) => {
+      const bridge = cognitiveBridgeRef.current;
+      if (bridge) {
+        return bridge.recordBoardIdea(input);
+      }
+      return runUnmountedBoardAction((engine) => engine.recordBoardIdea(input));
+    },
+    [runUnmountedBoardAction],
+  );
+
+  const recordBoardHypothesis = useCallback(
+    async (input: {
+      noteId?: string;
+      topic?: string;
+      text: string;
+      origin?: import('../personagem/mind/types').CocoHypothesisOrigin;
+    }) => {
+      const bridge = cognitiveBridgeRef.current;
+      if (bridge) {
+        return bridge.recordBoardHypothesis(input);
+      }
+      return runUnmountedBoardAction((engine) => engine.recordBoardHypothesis(input));
+    },
+    [runUnmountedBoardAction],
+  );
+
+  const recordBoardEvidence = useCallback(
+    async (input: {
+      noteId: string;
+      text: string;
+      source: import('../personagem/mind/types').CocoEvidenceSource;
+      kind?: 'observation' | 'evidence';
+      hypothesisId?: string;
+      contradicts?: boolean;
+    }) => {
+      const bridge = cognitiveBridgeRef.current;
+      if (bridge) {
+        return bridge.recordBoardEvidence(input);
+      }
+      return runUnmountedBoardAction((engine) => engine.recordBoardEvidence(input));
+    },
+    [runUnmountedBoardAction],
+  );
+
   const triggerCapturePreview = useCallback(() => {
     const dataUrl = captureWorldSnapshot();
     setState((prev) => ({
@@ -492,6 +627,11 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       appendChatTurn,
       askCocoInNotebook,
       studyResearchNoteInNotebook,
+      openDiscoveryBoard,
+      closeDiscoveryBoard,
+      recordBoardIdea,
+      recordBoardHypothesis,
+      recordBoardEvidence,
       syncAutonomyState,
       triggerCapturePreview,
       clearCapturePreview,
@@ -517,6 +657,11 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
       appendChatTurn,
       askCocoInNotebook,
       studyResearchNoteInNotebook,
+      openDiscoveryBoard,
+      closeDiscoveryBoard,
+      recordBoardIdea,
+      recordBoardHypothesis,
+      recordBoardEvidence,
       syncAutonomyState,
       triggerCapturePreview,
       clearCapturePreview,

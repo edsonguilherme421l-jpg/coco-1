@@ -3,7 +3,15 @@ import type { DiaryEntry, MemoryEdge, MemoryEdgeRelation, MemoryNode } from '../
 import type { CocoAutonomyEvent } from '../autonomy/types';
 import type { CocoMind } from '../mind/CocoMind';
 import type { CocoNotebookPort } from '../mind/ports';
-import type { CocoGoal } from '../mind/types';
+import type {
+  CocoBoardEvidence,
+  CocoBoardHypothesis,
+  CocoEvidenceSource,
+  CocoGoal,
+  CocoHypothesisOrigin,
+  CocoOpenQuestion,
+  CocoResearchNote,
+} from '../mind/types';
 import {
   hasCompletedInvestigationForTopic,
   inferTargetIdFromText,
@@ -24,6 +32,11 @@ import {
   type OperationalActivityCategory,
   type OperationalActivityEntry,
 } from './memoryImportanceGate';
+import {
+  buildDiscoveryBoardDigest,
+  evaluateDiscoveryBoardNeed,
+  type DiscoveryBoardTrackerState,
+} from './boardNeedEvaluator';
 import {
   COGNITIVE_ACTIVITY_LABELS,
   COGNITIVE_CYCLE_PHASES,
@@ -198,6 +211,10 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
   private blockedTargetCounts: Record<string, number> = {};
   private evolutionHistory: MemoryEvolutionEvent[] = [];
   private operationalHistory: OperationalActivityEntry[] = [];
+  private boardTracker: DiscoveryBoardTrackerState = {
+    lastBoardVisitCycle: -100,
+    lastOrganizedDigest: '',
+  };
   private liveActivity: CognitiveLiveActivity;
 
   /** Bloqueio single-flight: impede múltiplos ciclos cognitivos simultâneos. */
@@ -311,6 +328,10 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     return jsonClone(this.operationalHistory);
   }
 
+  public getDiscoveryBoardTracker(): DiscoveryBoardTrackerState {
+    return { ...this.boardTracker };
+  }
+
   public getPendingTriggerCount(): number {
     return this.pendingTriggers.length;
   }
@@ -369,6 +390,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       blockedTargetCounts: this.blockedTargetCounts,
       evolutionHistory: this.evolutionHistory,
       operationalHistory: this.operationalHistory,
+      boardTracker: { ...this.boardTracker },
     });
   }
 
@@ -433,6 +455,19 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       }
       if (Array.isArray(snapshot.operationalHistory)) {
         this.operationalHistory = snapshot.operationalHistory.slice(0, 80).map(jsonClone);
+      }
+      if (snapshot.boardTracker && typeof snapshot.boardTracker === 'object') {
+        this.boardTracker = {
+          lastBoardVisitCycle:
+            typeof snapshot.boardTracker.lastBoardVisitCycle === 'number' &&
+            Number.isFinite(snapshot.boardTracker.lastBoardVisitCycle)
+              ? snapshot.boardTracker.lastBoardVisitCycle
+              : -100,
+          lastOrganizedDigest:
+            typeof snapshot.boardTracker.lastOrganizedDigest === 'string'
+              ? snapshot.boardTracker.lastOrganizedDigest
+              : '',
+        };
       }
     }
 
@@ -740,6 +775,457 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     });
   }
 
+  // --------------------------------------------------------------------------
+  // Quadro de Descobertas — conectado a CocoMind, Caderno, Gate e Grafo
+  // --------------------------------------------------------------------------
+
+  /**
+   * Consulta operacional ao Quadro de Descobertas (abrir/ler sem criar ruído no grafo).
+   */
+  public consultDiscoveryBoard(reason?: string): OperationalActivityEntry {
+    const entry: OperationalActivityEntry = {
+      id: this.nextId('op'),
+      at: this.isoNow(),
+      category: 'estudo_no_quadro',
+      title: 'Consulta ao Quadro de Descobertas',
+      summary:
+        reason?.trim() ||
+        'Consultou pesquisas, hipóteses e descobertas no Quadro de Descobertas.',
+      zoneLabel: 'Canto de Estudos da Clareira',
+      targetId: 'quadro-de-campo',
+      source: 'autonomy',
+    };
+    this.operationalHistory.unshift(entry);
+    if (this.operationalHistory.length > 80) {
+      this.operationalHistory.length = 80;
+    }
+    return jsonClone(entry);
+  }
+
+  /**
+   * Registra nova pergunta ou ideia no Quadro de Descobertas.
+   * Sugestões do jogador ficam sempre marcadas como dúvida aberta / não confirmada,
+   * nunca como descoberta comprovada do Coco.
+   */
+  public recordBoardIdea(input: {
+    question: string;
+    context?: string;
+    topic?: string;
+    suggestedBy?: 'player' | 'coco';
+  }): { question: CocoOpenQuestion; note: CocoResearchNote; nodeId?: string } | null {
+    const cleanQuestion = input.question.trim();
+    if (!cleanQuestion) return null;
+
+    const suggestedBy = input.suggestedBy ?? 'player';
+    const topic = (input.topic?.trim() || extractConversationTopicFromMessage(cleanQuestion)).slice(0, 80);
+    const context =
+      input.context?.trim() ||
+      (suggestedBy === 'player'
+        ? 'Ideia ou pergunta sugerida pelo jogador no Quadro de Descobertas (aguardando investigação).'
+        : 'Pergunta registrada no Quadro de Descobertas.');
+
+    const question = this.mind.addOpenQuestion({
+      question: cleanQuestion,
+      context,
+      importance: 70,
+      suggestedBy,
+    });
+
+    const targetId = inferTargetIdFromText(`${cleanQuestion} ${topic} ${context}`);
+    const note = this.mind.createResearchNote({
+      title:
+        suggestedBy === 'player'
+          ? `Ideia sugerida: ${topic}`
+          : `Dúvida: ${topic}`,
+      mainQuestion: cleanQuestion,
+      topic,
+      curiosityReason: context,
+      status: 'duvida_aberta',
+      targetId,
+      openGaps: [`Observar pistas reais no bosque para investigar: ${cleanQuestion}`],
+      suggestedBy,
+    });
+
+    let nodeId: string | undefined;
+    if (this.persistNodesToGraph && this.memoryRepository) {
+      const qNodeId = `q-board-${question.id}`;
+      const decision = evaluateMemoryNodeWorthiness(
+        {
+          id: qNodeId,
+          type: 'question',
+          title: cleanQuestion,
+          summary: context,
+          tags: ['dúvida', 'quadro', suggestedBy === 'player' ? 'sugestão do jogador' : 'coco'],
+          importance: 0.72,
+          metadata: {
+            source: 'discovery_board',
+            suggestedBy,
+            confirmed: false,
+          },
+        },
+        {
+          existingNodes: this.memoryRepository.getState().nodes,
+          isPlayerDialogue: suggestedBy === 'player',
+          hasActiveResearchContext: true,
+        },
+      );
+      if (decision.shouldPersist) {
+        const nowIso = this.isoNow();
+        this.memoryRepository.addNode({
+          id: qNodeId,
+          explorerId: this.explorerId,
+          type: 'question',
+          title: cleanQuestion,
+          summary: context,
+          timestampLabel: nowIso.slice(11, 19),
+          importance: 0.72,
+          tags: ['dúvida', 'quadro', suggestedBy === 'player' ? 'sugestão-jogador' : 'coco'],
+          metadata: {
+            source: 'discovery_board',
+            suggestedBy,
+            confirmed: false,
+            researchNoteId: note.id,
+          },
+          createdAt: nowIso,
+        });
+        nodeId = qNodeId;
+        this.mind.updateResearchNote(note.id, { linkedMemoryNodeId: qNodeId });
+      }
+    }
+
+    this.consultDiscoveryBoard(
+      suggestedBy === 'player'
+        ? `Nova ideia sugerida pelo jogador no Quadro: ${cleanQuestion}`
+        : `Nova pergunta registrada no Quadro: ${cleanQuestion}`,
+    );
+
+    const refreshed = this.mind.getResearchNote(note.id) ?? note;
+    return { question, note: refreshed, nodeId };
+  }
+
+  /**
+   * Registra uma hipótese no Quadro de Descobertas com origem explícita e status sempre não confirmado.
+   */
+  public recordBoardHypothesis(input: {
+    noteId?: string;
+    topic?: string;
+    text: string;
+    origin?: CocoHypothesisOrigin;
+  }): { note: CocoResearchNote; hypothesis: CocoBoardHypothesis; nodeId?: string } | null {
+    const cleanText = input.text.trim();
+    if (!cleanText) return null;
+
+    const origin = input.origin ?? 'sugestao_jogador';
+    let targetNote = input.noteId ? this.mind.getResearchNote(input.noteId) : null;
+    if (!targetNote) {
+      const topic = (input.topic?.trim() || extractConversationTopicFromMessage(cleanText)).slice(0, 80);
+      targetNote = this.mind.createResearchNote({
+        title: `Estudo: ${topic}`,
+        mainQuestion: `O que explica ${topic}?`,
+        topic,
+        curiosityReason: 'Hipótese levantada para investigação no Quadro de Descobertas.',
+        status: 'em_estudo',
+        targetId: inferTargetIdFromText(`${topic} ${cleanText}`),
+        suggestedBy: origin === 'sugestao_jogador' ? 'player' : 'coco',
+      });
+    }
+
+    const res = this.mind.addStructuredHypothesis(targetNote.id, {
+      text: cleanText,
+      origin,
+    });
+    if (!res) return null;
+
+    let nodeId: string | undefined;
+    if (this.persistNodesToGraph && this.memoryRepository) {
+      const hypNodeId = `hyp-board-${res.hypothesis.id}`;
+      const decision = evaluateMemoryNodeWorthiness(
+        {
+          id: hypNodeId,
+          type: 'hypothesis',
+          title: `Hipótese: ${cleanText.slice(0, 58)}${cleanText.length > 58 ? '…' : ''}`,
+          summary: cleanText,
+          tags: ['hipótese', 'não confirmada', res.note.topic],
+          importance: 0.78,
+          metadata: {
+            source: 'discovery_board',
+            origin,
+            confirmed: false,
+            researchNoteId: res.note.id,
+          },
+        },
+        {
+          existingNodes: this.memoryRepository.getState().nodes,
+          isPlayerDialogue: origin === 'sugestao_jogador',
+          hasActiveResearchContext: true,
+        },
+      );
+      if (decision.shouldPersist) {
+        const nowIso = this.isoNow();
+        this.memoryRepository.addNode({
+          id: hypNodeId,
+          explorerId: this.explorerId,
+          type: 'hypothesis',
+          title: `Hipótese: ${cleanText.slice(0, 58)}${cleanText.length > 58 ? '…' : ''}`,
+          summary: cleanText,
+          timestampLabel: nowIso.slice(11, 19),
+          importance: 0.78,
+          tags: ['hipótese', res.note.topic],
+          metadata: {
+            source: 'discovery_board',
+            origin,
+            confirmed: false,
+            status: res.hypothesis.status,
+            researchNoteId: res.note.id,
+          },
+          createdAt: nowIso,
+        });
+        nodeId = hypNodeId;
+        this.mind.updateResearchNote(res.note.id, { linkedMemoryNodeId: hypNodeId });
+      }
+    }
+
+    this.consultDiscoveryBoard(`Hipótese registrada no Quadro: ${cleanText}`);
+    return {
+      note: this.mind.getResearchNote(res.note.id) ?? res.note,
+      hypothesis: res.hypothesis,
+      nodeId,
+    };
+  }
+
+  /**
+   * Associa uma observação ou evidência real (com origem explícita) a um estudo/hipótese no Quadro.
+   * Quando `contradicts` for true, reabre o estudo e marca a hipótese como contradita.
+   */
+  public recordBoardEvidence(input: {
+    noteId: string;
+    text: string;
+    source: CocoEvidenceSource;
+    kind?: 'observation' | 'evidence';
+    hypothesisId?: string;
+    contradicts?: boolean;
+  }): {
+    note: CocoResearchNote;
+    evidence: CocoBoardEvidence;
+    reopened: boolean;
+    nodeId?: string;
+  } | null {
+    const cleanText = input.text.trim();
+    if (!cleanText) return null;
+
+    const added = this.mind.addStructuredEvidence(input.noteId, {
+      text: cleanText,
+      source: input.source,
+      kind: input.kind ?? 'evidence',
+      hypothesisId: input.hypothesisId,
+      contradicts: input.contradicts,
+    });
+    if (!added) return null;
+
+    let nodeId: string | undefined;
+    if (this.persistNodesToGraph && this.memoryRepository) {
+      const evNodeId = `ev-board-${added.evidence.id}`;
+      const nodeTitle = added.reopened
+        ? `Contradição: ${added.note.topic}`
+        : `${input.kind === 'observation' ? 'Observação' : 'Evidência'}: ${added.note.topic}`;
+      const decision = evaluateMemoryNodeWorthiness(
+        {
+          id: evNodeId,
+          type: 'observation',
+          title: nodeTitle,
+          summary: cleanText,
+          tags: [
+            input.kind === 'observation' ? 'observação' : 'evidência',
+            input.source,
+            added.note.topic,
+            ...(added.reopened ? ['contradição'] : []),
+          ],
+          importance: added.reopened ? 0.84 : 0.72,
+          metadata: {
+            source: 'discovery_board',
+            provenance: input.source,
+            contradicts: Boolean(added.reopened),
+            researchNoteId: added.note.id,
+          },
+        },
+        {
+          existingNodes: this.memoryRepository.getState().nodes,
+          hasActiveResearchContext: true,
+          hasConcreteFinding: Boolean(added.reopened || input.source === 'experimento'),
+        },
+      );
+      if (decision.shouldPersist) {
+        const nowIso = this.isoNow();
+        this.memoryRepository.addNode({
+          id: evNodeId,
+          explorerId: this.explorerId,
+          type: 'observation',
+          title: nodeTitle,
+          summary: cleanText,
+          timestampLabel: nowIso.slice(11, 19),
+          importance: added.reopened ? 0.84 : 0.72,
+          tags: [
+            input.kind === 'observation' ? 'observação' : 'evidência',
+            input.source,
+            added.note.topic,
+          ],
+          metadata: {
+            source: 'discovery_board',
+            provenance: input.source,
+            contradicts: Boolean(added.reopened),
+            researchNoteId: added.note.id,
+          },
+          createdAt: nowIso,
+        });
+        nodeId = evNodeId;
+        this.mind.updateResearchNote(added.note.id, { linkedMemoryNodeId: evNodeId });
+        const linkedExisting = added.note.linkedMemoryNodeIds.find((id) => id !== evNodeId);
+        if (linkedExisting) {
+          this.memoryRepository.addEdge({
+            id: this.nextId('cog-edge'),
+            explorerId: this.explorerId,
+            sourceId: evNodeId,
+            targetId: linkedExisting,
+            relation: added.reopened ? 'INVESTIGATED' : 'SOURCE',
+            weight: 0.85,
+            createdAt: nowIso,
+          });
+        }
+      }
+    }
+
+    if (added.reopened) {
+      this.evolutionHistory.unshift({
+        id: this.nextId('evo'),
+        at: this.isoNow(),
+        cycleNumber: this.cycleCount,
+        kind: 'investigation_evolved',
+        title: `Hipótese contradita: ${added.note.title}`,
+        summary: cleanText,
+        nodeId,
+        researchNoteId: added.note.id,
+        researchStatus: added.note.status,
+      });
+    }
+
+    this.consultDiscoveryBoard(
+      added.reopened
+        ? `Contradição registrada no Quadro para "${added.note.title}": ${cleanText}`
+        : `Evidência (${input.source}) associada a "${added.note.title}"`,
+    );
+
+    return {
+      note: this.mind.getResearchNote(added.note.id) ?? added.note,
+      evidence: added.evidence,
+      reopened: added.reopened,
+      nodeId,
+    };
+  }
+
+  private handleDiscoveryBoardArrival(event: CocoAutonomyEvent): void {
+    const mindBefore = this.mind.getState();
+    const boardNeed = evaluateDiscoveryBoardNeed({
+      mindState: mindBefore,
+      cycleNumber: this.cycleCount,
+      tracker: this.boardTracker,
+      blockedTargetCounts: this.blockedTargetCounts,
+      currentTargetId: null,
+    });
+
+    const notes = this.mind.getResearchNotes();
+    let summary = 'Consultou o Quadro de Descobertas para revisar seus estudos.';
+    let nextTargetTopic: string | undefined;
+
+    if (boardNeed?.reason === 'contradiction' && boardNeed.noteId) {
+      const note = notes.find((n) => n.id === boardNeed.noteId);
+      if (note) {
+        this.mind.markResearchNoteBoardOrganized(
+          note.id,
+          'Contradição revisada no Quadro de Descobertas; preparando nova checagem em campo.',
+        );
+        summary = `Revisou no Quadro a hipótese contradita sobre "${note.topic}".`;
+        nextTargetTopic = note.topic;
+      }
+    } else if (boardNeed?.reason === 'paused_study') {
+      const pausedInv = mindBefore.interests.investigations.find(
+        (inv) => inv.status === 'paused',
+      );
+      if (pausedInv) {
+        this.mind.updateInvestigation(pausedInv.id, {
+          status: 'active',
+          progress: Math.min(95, pausedInv.progress + 5),
+        });
+        nextTargetTopic = pausedInv.topic;
+        summary = `Retomou no Quadro a pesquisa interrompida sobre "${pausedInv.topic}".`;
+      }
+      if (boardNeed.noteId) {
+        this.mind.markResearchNoteBoardOrganized(
+          boardNeed.noteId,
+          'Estudo interrompido reorganizado no Quadro para retomada em campo.',
+        );
+        if (!nextTargetTopic) {
+          nextTargetTopic = notes.find((n) => n.id === boardNeed.noteId)?.topic;
+        }
+      }
+    } else {
+      const unorganized = notes.filter(
+        (n) => n.status !== 'concluida' && !n.lastBoardOrganizedAt,
+      );
+      for (const n of unorganized) {
+        this.mind.markResearchNoteBoardOrganized(
+          n.id,
+          'Descoberta e hipóteses organizadas no Quadro de Descobertas.',
+        );
+      }
+      if (unorganized[0]) {
+        nextTargetTopic = unorganized[0].topic;
+        summary = `Organizou no Quadro o estudo sobre "${unorganized[0].topic}".`;
+      }
+    }
+
+    const updatedDigest = buildDiscoveryBoardDigest(this.mind.getState());
+    this.boardTracker = {
+      lastBoardVisitCycle: this.cycleCount,
+      lastOrganizedDigest: updatedDigest,
+    };
+
+    this.recordOperationalActivity({
+      category: 'estudo_no_quadro',
+      title: 'Estudo no Quadro de Descobertas',
+      summary,
+      zoneLabel: event.zoneLabel,
+      targetId: event.targetId,
+      source: 'autonomy',
+    });
+
+    if (this.activeIntention?.targetId === 'quadro-de-campo') {
+      const fieldTarget = nextTargetTopic ? inferTargetIdFromText(nextTargetTopic) : null;
+      if (fieldTarget && fieldTarget !== 'quadro-de-campo') {
+        this.activeIntention = {
+          id: this.nextId('intention'),
+          type: 'investigate_target',
+          summary: `Verificar pistas sobre ${nextTargetTopic} em campo`,
+          reason: summary,
+          priority: 76,
+          targetId: fieldTarget,
+          topicHint: nextTargetTopic,
+          createdAt: this.isoNow(),
+          expiresAfterCycles: 3,
+          cyclesElapsed: 0,
+        };
+      } else {
+        this.activeIntention = null;
+      }
+      this.onIntentionChanged?.(this.getActiveIntention());
+    }
+
+    this.emitActivity('investigating', this.cycleCount, {
+      summary,
+      activeNoteId: boardNeed?.noteId,
+      activeInvestigationId: boardNeed?.investigationId,
+    });
+  }
+
   public perceiveAutonomyEvent(event: CocoAutonomyEvent): void {
     this.lastWorldContext = {
       ...this.lastWorldContext,
@@ -766,6 +1252,10 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     }
 
     if (event.type === 'arrived_at_interest') {
+      if (event.targetId === 'quadro-de-campo') {
+        this.handleDiscoveryBoardArrival(event);
+        return;
+      }
       const topic = event.targetLabel ?? event.zoneLabel;
       const topicNorm = topic.trim().toLowerCase();
       const interests = this.mind.getInterests();
@@ -1321,6 +1811,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       focusCommitmentCycles: this.focusCommitmentCycles,
       blockedGoalCounts: { ...this.blockedGoalCounts },
       blockedTargetCounts: { ...this.blockedTargetCounts },
+      boardTracker: { ...this.boardTracker },
     };
 
     try {

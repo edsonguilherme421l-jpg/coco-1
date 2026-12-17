@@ -12,7 +12,8 @@ export type OperationalActivityCategory =
   | 'observacao_rotineira'
   | 'exploracao_rotineira'
   | 'evento_autonomia'
-  | 'reflexao_rotineira';
+  | 'reflexao_rotineira'
+  | 'estudo_no_quadro';
 
 export interface OperationalActivityEntry {
   id: string;
@@ -150,6 +151,12 @@ const ROUTINE_PATTERNS: Array<{
       /\b(coco decidiu explorar|decidiu explorar|estado de autonomia|chegou e observou|chegou a um ponto de interesse em|explorei com atencao .* notando detalhes marcantes no ambiente|parei junto a .* para examinar cada nuance com curiosidade|observei de perto .* descobrindo novas pistas)\b/i,
     category: 'exploracao_rotineira',
     reason: 'Evento automático de exploração ou chegada rotineira sem descoberta concreta',
+  },
+  {
+    pattern:
+      /\b(abriu o quadro de descobertas|consultou o quadro de descobertas|consulta ao quadro de descobertas)\b/i,
+    category: 'estudo_no_quadro',
+    reason: 'Consulta operacional ao Quadro de Descobertas sem novo aprendizado consolidado',
   },
 ];
 
@@ -486,6 +493,7 @@ export function classifyMemoryNodeNoise(
     exploracao_rotineira: 0,
     evento_autonomia: 0,
     reflexao_rotineira: 0,
+    estudo_no_quadro: 0,
   };
 
   let meaningfulMemoryCount = 0;

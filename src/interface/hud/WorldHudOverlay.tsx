@@ -3,6 +3,7 @@ import { useSimulation } from '../../simulacao/SimulationContext';
 import { LiveMemoryGraph } from '../components/LiveMemoryGraph';
 import { ResearchNotebookPanel } from '../components/ResearchNotebookPanel';
 import { ConversationChatPanel } from '../components/ConversationChatPanel';
+import { DiscoveryBoardModal } from '../components/DiscoveryBoardModal';
 import {
   HUD_MENU_ITEMS,
   resolveNextHudPanel,
@@ -14,7 +15,7 @@ import { BibliotecaPanel } from './panels/BibliotecaPanel';
 import { OpcoesPanel } from './panels/OpcoesPanel';
 
 export function WorldHudOverlay() {
-  const { state, clearCapturePreview, appendChatTurn } = useSimulation();
+  const { state, clearCapturePreview, appendChatTurn, closeDiscoveryBoard } = useSimulation();
   const {
     explorer,
     world,
@@ -23,6 +24,7 @@ export function WorldHudOverlay() {
     lastCaptureLabel,
     lastCaptureDataUrl,
     chatHistory,
+    discoveryBoardOpen,
   } = state;
 
   const [activePanel, setActivePanel] = useState<HudPanelId | null>(null);
@@ -43,17 +45,21 @@ export function WorldHudOverlay() {
     setActivePanel('memoria');
   }, []);
 
-  // ESC fecha apenas o mini-menu aberto sem interromper o mundo 3D nem a cognição
+  // ESC fecha apenas o mini-menu ou o Quadro aberto sem interromper o mundo 3D nem a cognição
   useEffect(() => {
-    if (!activePanel) return;
+    if (!activePanel && !discoveryBoardOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setActivePanel(null);
+        if (discoveryBoardOpen) {
+          closeDiscoveryBoard();
+        } else {
+          setActivePanel(null);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activePanel]);
+  }, [activePanel, discoveryBoardOpen, closeDiscoveryBoard]);
 
   const activeMeta = activePanel
     ? HUD_MENU_ITEMS.find((item) => item.id === activePanel) ?? null
@@ -264,6 +270,10 @@ export function WorldHudOverlay() {
             </section>
           )}
         </div>
+      )}
+
+      {discoveryBoardOpen && (
+        <DiscoveryBoardModal onInspectMemoryNode={handleInspectMemoryNode} />
       )}
 
       {/* Dock inferior flutuante com botões de mini-menus */}

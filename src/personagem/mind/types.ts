@@ -153,6 +153,7 @@ export interface CocoOpenQuestion {
   answeredAt?: string;
   answer?: string;
   relatedInterestId?: string;
+  suggestedBy?: 'coco' | 'player';
 }
 
 export type CocoInvestigationStatus = 'active' | 'paused' | 'completed' | 'abandoned';
@@ -208,6 +209,69 @@ export interface CocoResearchNoteHistoryEntry {
   status: CocoResearchNoteStatus;
 }
 
+export type CocoEvidenceSource =
+  | 'observacao_direta'
+  | 'experimento'
+  | 'pesquisa_livro'
+  | 'conversa'
+  | 'memoria';
+
+export const COCO_EVIDENCE_SOURCE_LABELS: Record<CocoEvidenceSource, string> = {
+  observacao_direta: 'Observação direta',
+  experimento: 'Experimento',
+  pesquisa_livro: 'Pesquisa / livro',
+  conversa: 'Conversa',
+  memoria: 'Memória',
+};
+
+export type CocoHypothesisOrigin =
+  | 'coco_observacao'
+  | 'coco_reflexao'
+  | 'sugestao_jogador'
+  | 'conversa'
+  | 'experimento'
+  | 'memoria';
+
+export const COCO_HYPOTHESIS_ORIGIN_LABELS: Record<CocoHypothesisOrigin, string> = {
+  coco_observacao: 'Observação do Coco',
+  coco_reflexao: 'Reflexão do Coco',
+  sugestao_jogador: 'Sugestão do jogador',
+  conversa: 'Conversa no bosque',
+  experimento: 'Resultado de experimento',
+  memoria: 'Associação com memória',
+};
+
+export type CocoHypothesisStatus = 'em_analise' | 'apoiada' | 'enfraquecida' | 'contradita';
+
+export const COCO_HYPOTHESIS_STATUS_LABELS: Record<CocoHypothesisStatus, string> = {
+  em_analise: 'Em análise (não confirmada)',
+  apoiada: 'Apoiada por pistas',
+  enfraquecida: 'Enfraquecida',
+  contradita: 'Contradita (reavaliar)',
+};
+
+export interface CocoBoardHypothesis {
+  id: string;
+  text: string;
+  origin: CocoHypothesisOrigin;
+  status: CocoHypothesisStatus;
+  confirmed: false;
+  supportingEvidenceIds: string[];
+  contradictingEvidenceIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CocoBoardEvidence {
+  id: string;
+  kind: 'observation' | 'evidence';
+  text: string;
+  source: CocoEvidenceSource;
+  supportsHypothesisId?: string;
+  contradictsHypothesisId?: string;
+  createdAt: string;
+}
+
 /** Anotação estruturada no Caderno Autônomo de Pesquisas de Coco. */
 export interface CocoResearchNote {
   id: string;
@@ -222,6 +286,10 @@ export interface CocoResearchNote {
   openGaps: string[];
   hypotheses: string[];
   evidence: string[];
+  hypothesisEntries?: CocoBoardHypothesis[];
+  evidenceEntries?: CocoBoardEvidence[];
+  suggestedBy?: 'coco' | 'player';
+  lastBoardOrganizedAt?: string;
   conclusion?: string;
   studyCount: number;
   createdAt: string;
@@ -246,6 +314,9 @@ export interface CocoResearchNoteInput {
   openGaps?: string[];
   hypotheses?: string[];
   evidence?: string[];
+  suggestedBy?: 'coco' | 'player';
+  hypothesisOrigin?: CocoHypothesisOrigin;
+  evidenceSource?: CocoEvidenceSource;
   linkedMemoryNodeIds?: string[];
   linkedInvestigationIds?: string[];
   linkedGoalIds?: string[];
@@ -265,6 +336,9 @@ export interface CocoResearchNoteUpdatePatch {
   resolveOpenGap?: string;
   addHypothesis?: string;
   addEvidence?: string;
+  hypothesisOrigin?: CocoHypothesisOrigin;
+  evidenceSource?: CocoEvidenceSource;
+  lastBoardOrganizedAt?: string;
   conclusion?: string;
   linkedMemoryNodeId?: string;
   linkedInvestigationId?: string;

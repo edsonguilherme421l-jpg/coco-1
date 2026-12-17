@@ -14,16 +14,21 @@ import {
   COCO_VALUE_MAX,
   COCO_VALUE_MIN,
   type CocoAutonomyInfluence,
+  type CocoBoardEvidence,
+  type CocoBoardHypothesis,
   type CocoCuriosity,
   type CocoCuriosityStatus,
   type CocoEmotionKey,
   type CocoEmotionalState,
+  type CocoEvidenceSource,
   type CocoExperience,
   type CocoExperienceInput,
   type CocoExperienceType,
   type CocoGoal,
   type CocoGoalInput,
   type CocoGoalPriority,
+  type CocoHypothesisOrigin,
+  type CocoHypothesisStatus,
   type CocoInterest,
   type CocoInterestStatus,
   type CocoInterestsState,
@@ -493,6 +498,7 @@ export class CocoMind {
     context?: string;
     importance?: number;
     relatedInterestId?: string;
+    suggestedBy?: 'coco' | 'player';
   }): CocoOpenQuestion {
     const q: CocoOpenQuestion = {
       id: this.nextId('question'),
@@ -502,6 +508,7 @@ export class CocoMind {
       status: 'open',
       askedAt: this.now(),
       relatedInterestId: input.relatedInterestId,
+      ...(input.suggestedBy ? { suggestedBy: input.suggestedBy } : {}),
     };
     this.state.interests.openQuestions.push(q);
     this.touch();
@@ -648,6 +655,8 @@ export class CocoMind {
         addOpenGap: input.openGaps?.[0],
         addHypothesis: input.hypotheses?.[0],
         addEvidence: input.evidence?.[0],
+        hypothesisOrigin: input.hypothesisOrigin,
+        evidenceSource: input.evidenceSource,
         linkedMemoryNodeId: input.linkedMemoryNodeIds?.[0],
         linkedInvestigationId: input.linkedInvestigationIds?.[0],
         linkedGoalId: input.linkedGoalIds?.[0],
@@ -661,10 +670,41 @@ export class CocoMind {
     }
 
     const evidenceList = uniqueStrings(input.evidence ?? []);
+    const observationList = uniqueStrings(input.observations ?? []);
+    const hypothesisList = uniqueStrings(input.hypotheses ?? []);
     let initialStatus: CocoResearchNoteStatus = input.status ?? 'duvida_aberta';
     if (initialStatus === 'concluida' && evidenceList.length < 2) {
       initialStatus = evidenceList.length >= 1 ? 'aguardando_evidencias' : 'aguardando_observacao';
     }
+
+    const initialHypothesisEntries: CocoBoardHypothesis[] = hypothesisList.map((text) => ({
+      id: this.nextId('hyp'),
+      text,
+      origin: input.hypothesisOrigin ?? (input.suggestedBy === 'player' ? 'sugestao_jogador' : 'coco_observacao'),
+      status: 'em_analise',
+      confirmed: false,
+      supportingEvidenceIds: [],
+      contradictingEvidenceIds: [],
+      createdAt: at,
+      updatedAt: at,
+    }));
+
+    const initialEvidenceEntries: CocoBoardEvidence[] = [
+      ...observationList.map((text) => ({
+        id: this.nextId('evid'),
+        kind: 'observation' as const,
+        text,
+        source: input.evidenceSource ?? 'observacao_direta',
+        createdAt: at,
+      })),
+      ...evidenceList.map((text) => ({
+        id: this.nextId('evid'),
+        kind: 'evidence' as const,
+        text,
+        source: input.evidenceSource ?? 'observacao_direta',
+        createdAt: at,
+      })),
+    ];
 
     const note: CocoResearchNote = {
       id: this.nextId('research'),
@@ -674,15 +714,18 @@ export class CocoMind {
       curiosityReason,
       status: initialStatus,
       targetId: input.targetId ?? null,
-      observations: uniqueStrings(input.observations ?? []),
+      observations: observationList,
       knownFacts: uniqueStrings(input.knownFacts ?? []),
       openGaps: uniqueStrings(
         input.openGaps && input.openGaps.length > 0
           ? input.openGaps
           : [`Verificar mais evidências práticas sobre ${topic || title}.`],
       ),
-      hypotheses: uniqueStrings(input.hypotheses ?? []),
+      hypotheses: hypothesisList,
       evidence: evidenceList,
+      hypothesisEntries: initialHypothesisEntries,
+      evidenceEntries: initialEvidenceEntries,
+      ...(input.suggestedBy ? { suggestedBy: input.suggestedBy } : {}),
       studyCount: 1,
       createdAt: at,
       updatedAt: at,
@@ -741,6 +784,7 @@ export class CocoMind {
     if (patch.topic?.trim()) note.topic = patch.topic.trim();
     if (patch.curiosityReason?.trim()) note.curiosityReason = patch.curiosityReason.trim();
     if (patch.targetId !== undefined) note.targetId = patch.targetId;
+    if (patch.lastBoardOrganizedAt) note.lastBoardOrganizedAt = patch.lastBoardOrganizedAt;
 
     const obsAdded = pushUnique(note.observations, patch.addObservation);
     pushUnique(note.knownFacts, patch.addKnownFact);
@@ -751,6 +795,52 @@ export class CocoMind {
     }
     const hypAdded = pushUnique(note.hypotheses, patch.addHypothesis);
     const evAdded = pushUnique(note.evidence, patch.addEvidence);
+
+    if (hypAdded && patch.addHypothesis?.trim()) {
+      const hypEntries = (note.hypothesisEntries ??= []);
+      const cleanHyp = patch.addHypothesis.trim();
+      if (!hypEntries.some((h) => h.text.toLowerCase() === cleanHyp.toLowerCase())) {
+        hypEntries.push({
+          id: this.nextId('hyp'),
+          text: cleanHyp,
+          origin: patch.hypothesisOrigin ?? 'coco_reflexao',
+          status: 'em_analise',
+          confirmed: false,
+          supportingEvidenceIds: [],
+          contradictingEvidenceIds: [],
+          createdAt: at,
+          updatedAt: at,
+        });
+      }
+    }
+
+    if (obsAdded && patch.addObservation?.trim()) {
+      const evEntries = (note.evidenceEntries ??= []);
+      const cleanObs = patch.addObservation.trim();
+      if (!evEntries.some((e) => e.text.toLowerCase() === cleanObs.toLowerCase())) {
+        evEntries.push({
+          id: this.nextId('evid'),
+          kind: 'observation',
+          text: cleanObs,
+          source: patch.evidenceSource ?? 'observacao_direta',
+          createdAt: at,
+        });
+      }
+    }
+
+    if (evAdded && patch.addEvidence?.trim()) {
+      const evEntries = (note.evidenceEntries ??= []);
+      const cleanEv = patch.addEvidence.trim();
+      if (!evEntries.some((e) => e.text.toLowerCase() === cleanEv.toLowerCase())) {
+        evEntries.push({
+          id: this.nextId('evid'),
+          kind: 'evidence',
+          text: cleanEv,
+          source: patch.evidenceSource ?? 'observacao_direta',
+          createdAt: at,
+        });
+      }
+    }
 
     if (patch.linkedMemoryNodeId?.trim()) {
       pushUnique(note.linkedMemoryNodeIds, patch.linkedMemoryNodeId);
@@ -843,6 +933,147 @@ export class CocoMind {
     note.updatedAt = at;
     this.touch();
     return jsonClone(note);
+  }
+
+  public addStructuredHypothesis(
+    noteId: string,
+    input: { text: string; origin: CocoHypothesisOrigin },
+  ): { note: CocoResearchNote; hypothesis: CocoBoardHypothesis } | null {
+    const notes = this.state.interests.researchNotes ?? [];
+    const note = notes.find((n) => n.id === noteId);
+    const cleanText = input.text.trim();
+    if (!note || !cleanText) return null;
+
+    const at = this.now();
+    const entries = (note.hypothesisEntries ??= []);
+    const existing = entries.find((h) => h.text.toLowerCase() === cleanText.toLowerCase());
+    if (existing) {
+      return { note: jsonClone(note), hypothesis: jsonClone(existing) };
+    }
+
+    const created: CocoBoardHypothesis = {
+      id: this.nextId('hyp'),
+      text: cleanText,
+      origin: input.origin,
+      status: 'em_analise',
+      confirmed: false,
+      supportingEvidenceIds: [],
+      contradictingEvidenceIds: [],
+      createdAt: at,
+      updatedAt: at,
+    };
+    entries.push(created);
+
+    const updated = this.updateResearchNote(noteId, {
+      addHypothesis: cleanText,
+      hypothesisOrigin: input.origin,
+      status: note.status === 'duvida_aberta' ? 'em_estudo' : note.status,
+      historyKind: 'hypothesis',
+      historySummary: `Hipótese registrada (${input.origin === 'sugestao_jogador' ? 'sugestão do jogador' : 'Coco'}): ${cleanText}`,
+    });
+    return updated ? { note: updated, hypothesis: jsonClone(created) } : null;
+  }
+
+  public addStructuredEvidence(
+    noteId: string,
+    input: {
+      text: string;
+      source: CocoEvidenceSource;
+      kind?: 'observation' | 'evidence';
+      hypothesisId?: string;
+      contradicts?: boolean;
+    },
+  ): { note: CocoResearchNote; evidence: CocoBoardEvidence; reopened: boolean } | null {
+    const notes = this.state.interests.researchNotes ?? [];
+    const note = notes.find((n) => n.id === noteId);
+    const cleanText = input.text.trim();
+    if (!note || !cleanText) return null;
+
+    const at = this.now();
+    const kind = input.kind ?? 'evidence';
+    const entries = (note.evidenceEntries ??= []);
+    const wasConcluded = note.status === 'concluida';
+
+    const evidenceEntry: CocoBoardEvidence = {
+      id: this.nextId('evid'),
+      kind,
+      text: cleanText,
+      source: input.source,
+      ...(input.hypothesisId && !input.contradicts ? { supportsHypothesisId: input.hypothesisId } : {}),
+      ...(input.hypothesisId && input.contradicts ? { contradictsHypothesisId: input.hypothesisId } : {}),
+      createdAt: at,
+    };
+    entries.push(evidenceEntry);
+
+    if (input.hypothesisId) {
+      const hypEntries = (note.hypothesisEntries ??= []);
+      const targetHyp = hypEntries.find((h) => h.id === input.hypothesisId);
+      if (targetHyp) {
+        if (input.contradicts) {
+          if (!targetHyp.contradictingEvidenceIds.includes(evidenceEntry.id)) {
+            targetHyp.contradictingEvidenceIds.push(evidenceEntry.id);
+          }
+          targetHyp.status = 'contradita';
+        } else {
+          if (!targetHyp.supportingEvidenceIds.includes(evidenceEntry.id)) {
+            targetHyp.supportingEvidenceIds.push(evidenceEntry.id);
+          }
+          if (targetHyp.status === 'em_analise') {
+            targetHyp.status = 'apoiada';
+          } else if (targetHyp.status === 'contradita') {
+            targetHyp.status = 'enfraquecida';
+          }
+        }
+        targetHyp.updatedAt = at;
+      }
+    }
+
+    let updated: CocoResearchNote | null = null;
+    if (input.contradicts) {
+      updated = this.updateResearchNote(noteId, {
+        status: 'reaberta',
+        addObservation: kind === 'observation' ? cleanText : undefined,
+        addEvidence: kind === 'evidence' ? cleanText : undefined,
+        evidenceSource: input.source,
+        addOpenGap: `Reavaliar hipótese diante de contradição: ${cleanText}`,
+        studiedNow: true,
+        historyKind: 'reopened',
+        historySummary: wasConcluded
+          ? `Pesquisa reaberta por evidência contraditória: ${cleanText}`
+          : `Evidência contraditória registrada no quadro: ${cleanText}`,
+      });
+    } else {
+      updated = this.updateResearchNote(noteId, {
+        addObservation: kind === 'observation' ? cleanText : undefined,
+        addEvidence: kind === 'evidence' ? cleanText : undefined,
+        evidenceSource: input.source,
+        status:
+          note.status === 'duvida_aberta' || note.status === 'aguardando_observacao'
+            ? 'aguardando_evidencias'
+            : note.status,
+        studiedNow: true,
+        historyKind: kind,
+        historySummary: `${kind === 'observation' ? 'Observação' : 'Evidência'} registrada (${input.source}): ${cleanText}`,
+      });
+    }
+
+    return updated
+      ? {
+          note: updated,
+          evidence: jsonClone(evidenceEntry),
+          reopened: Boolean(input.contradicts),
+        }
+      : null;
+  }
+
+  public markResearchNoteBoardOrganized(noteId: string, summary?: string): CocoResearchNote | null {
+    const at = this.now();
+    return this.updateResearchNote(noteId, {
+      lastBoardOrganizedAt: at,
+      studiedNow: Boolean(summary),
+      historyKind: 'studied',
+      historySummary: summary,
+    });
   }
 
   public reopenResearchNote(
@@ -1440,6 +1671,7 @@ function restoreInterests(raw: Partial<CocoInterestsState>, current: CocoInteres
         answeredAt: typeof q.answeredAt === 'string' ? q.answeredAt : undefined,
         answer: typeof q.answer === 'string' ? q.answer : undefined,
         relatedInterestId: typeof q.relatedInterestId === 'string' ? q.relatedInterestId : undefined,
+        suggestedBy: q.suggestedBy === 'player' || q.suggestedBy === 'coco' ? q.suggestedBy : undefined,
       }))
     : current.openQuestions;
 
@@ -1485,6 +1717,77 @@ const COCO_RESEARCH_STATUS_TEXT: Record<CocoResearchNoteStatus, string> = {
   concluida: 'Concluída',
   reaberta: 'Reaberta',
 };
+
+function restoreHypothesisEntries(raw: unknown): CocoBoardHypothesis[] {
+  if (!Array.isArray(raw)) return [];
+  const validOrigins: Set<CocoHypothesisOrigin> = new Set([
+    'coco_observacao',
+    'coco_reflexao',
+    'sugestao_jogador',
+    'conversa',
+    'experimento',
+    'memoria',
+  ]);
+  const validStatuses: Set<CocoHypothesisStatus> = new Set([
+    'em_analise',
+    'apoiada',
+    'enfraquecida',
+    'contradita',
+  ]);
+  return raw
+    .filter(
+      (h): h is Partial<CocoBoardHypothesis> =>
+        !!h && typeof h === 'object' && typeof (h as CocoBoardHypothesis).text === 'string',
+    )
+    .map((h, idx) => ({
+      id: typeof h.id === 'string' && h.id ? h.id : `restored-hyp-${idx + 1}`,
+      text: h.text!,
+      origin: validOrigins.has(h.origin as CocoHypothesisOrigin)
+        ? (h.origin as CocoHypothesisOrigin)
+        : 'coco_reflexao',
+      status: validStatuses.has(h.status as CocoHypothesisStatus)
+        ? (h.status as CocoHypothesisStatus)
+        : 'em_analise',
+      confirmed: false,
+      supportingEvidenceIds: Array.isArray(h.supportingEvidenceIds)
+        ? h.supportingEvidenceIds.filter((s): s is string => typeof s === 'string')
+        : [],
+      contradictingEvidenceIds: Array.isArray(h.contradictingEvidenceIds)
+        ? h.contradictingEvidenceIds.filter((s): s is string => typeof s === 'string')
+        : [],
+      createdAt: typeof h.createdAt === 'string' ? h.createdAt : new Date(0).toISOString(),
+      updatedAt: typeof h.updatedAt === 'string' ? h.updatedAt : new Date(0).toISOString(),
+    }));
+}
+
+function restoreEvidenceEntries(raw: unknown): CocoBoardEvidence[] {
+  if (!Array.isArray(raw)) return [];
+  const validSources: Set<CocoEvidenceSource> = new Set([
+    'observacao_direta',
+    'experimento',
+    'pesquisa_livro',
+    'conversa',
+    'memoria',
+  ]);
+  return raw
+    .filter(
+      (e): e is Partial<CocoBoardEvidence> =>
+        !!e && typeof e === 'object' && typeof (e as CocoBoardEvidence).text === 'string',
+    )
+    .map((e, idx) => ({
+      id: typeof e.id === 'string' && e.id ? e.id : `restored-evid-${idx + 1}`,
+      kind: e.kind === 'observation' ? 'observation' : 'evidence',
+      text: e.text!,
+      source: validSources.has(e.source as CocoEvidenceSource)
+        ? (e.source as CocoEvidenceSource)
+        : 'observacao_direta',
+      supportsHypothesisId:
+        typeof e.supportsHypothesisId === 'string' ? e.supportsHypothesisId : undefined,
+      contradictsHypothesisId:
+        typeof e.contradictsHypothesisId === 'string' ? e.contradictsHypothesisId : undefined,
+      createdAt: typeof e.createdAt === 'string' ? e.createdAt : new Date(0).toISOString(),
+    }));
+}
 
 function restoreResearchNote(raw: unknown): CocoResearchNote | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -1534,6 +1837,11 @@ function restoreResearchNote(raw: unknown): CocoResearchNote | null {
     openGaps: stringArray(r.openGaps),
     hypotheses: stringArray(r.hypotheses),
     evidence,
+    hypothesisEntries: restoreHypothesisEntries(r.hypothesisEntries),
+    evidenceEntries: restoreEvidenceEntries(r.evidenceEntries),
+    suggestedBy: r.suggestedBy === 'player' || r.suggestedBy === 'coco' ? r.suggestedBy : undefined,
+    lastBoardOrganizedAt:
+      typeof r.lastBoardOrganizedAt === 'string' ? r.lastBoardOrganizedAt : undefined,
     conclusion: typeof r.conclusion === 'string' ? r.conclusion : undefined,
     studyCount: isNum(r.studyCount) && r.studyCount >= 0 ? Math.floor(r.studyCount) : 1,
     createdAt: typeof r.createdAt === 'string' ? r.createdAt : new Date(0).toISOString(),

@@ -9,6 +9,7 @@ import {
 import { createLowPolyMaterials } from './materials/lowPolyMaterials';
 import { buildTerrainAndRiver } from './builders/buildTerrainAndRiver';
 import { buildStructures } from './builders/buildStructures';
+import { buildDiscoveryBoard } from './builders/buildDiscoveryBoard';
 import { buildNature } from './builders/buildNature';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
@@ -82,6 +83,7 @@ export function WorldCanvas3D({
     setCameraZoom,
     cycleCameraFilter,
     selectPoi,
+    openDiscoveryBoard,
     syncAutonomyState,
     triggerCapturePreview,
   } = useSimulation();
@@ -127,6 +129,9 @@ export function WorldCanvas3D({
 
   const selectPoiRef = useRef(selectPoi);
   selectPoiRef.current = selectPoi;
+
+  const openDiscoveryBoardRef = useRef(openDiscoveryBoard);
+  openDiscoveryBoardRef.current = openDiscoveryBoard;
 
   const setCameraModeRef = useRef(setCameraMode);
   setCameraModeRef.current = setCameraMode;
@@ -186,6 +191,7 @@ export function WorldCanvas3D({
     const environment = buildEnvironment(scene, renderer, isSoftwareGl);
     const terrainAndRiver = buildTerrainAndRiver(materials);
     const structures = buildStructures(materials);
+    const discoveryBoard = buildDiscoveryBoard(materials);
     const nature = buildNature(materials);
     const coco = buildCocoPlaceholder();
     cocoSystemRef.current = coco;
@@ -212,6 +218,7 @@ export function WorldCanvas3D({
     scene.add(
       terrainAndRiver.group,
       structures.group,
+      discoveryBoard.group,
       nature.group,
       coco.group,
       extrasGroup,
@@ -292,28 +299,6 @@ export function WorldCanvas3D({
         robotPivot.rotation.y = 0.65;
         extrasGroup.add(robotPivot);
       }
-
-      const whiteboardEntry = assets.loadedGlbs.get('whiteboard-glb');
-      if (whiteboardEntry) {
-        const boardPivot = normalizeGlbModel(whiteboardEntry.scene, {
-          targetSpan: 1.45,
-          matchAxis: 'height',
-        });
-        boardPivot.name = 'QuadroDeCampoGlb';
-        const wx = -5.5;
-        const wz = -1.6;
-        const boardGroundY =
-          Math.min(
-            getTerrainHeight(wx, wz),
-            getTerrainHeight(wx + 0.45, wz),
-            getTerrainHeight(wx - 0.45, wz),
-            getTerrainHeight(wx, wz + 0.3),
-            getTerrainHeight(wx, wz - 0.3),
-          ) - 0.03;
-        boardPivot.position.set(wx, boardGroundY, wz);
-        boardPivot.rotation.y = 0.42;
-        extrasGroup.add(boardPivot);
-      }
     });
 
     // Câmera em terceira pessoa + exploração livre
@@ -337,51 +322,75 @@ export function WorldCanvas3D({
     const pointerNdc = new THREE.Vector2();
     const clickableTargets: THREE.Object3D[] = [
       structures.group,
+      discoveryBoard.group,
       coco.group,
       extrasGroup,
     ];
 
-    const handleCanvasClick = (event: MouseEvent) => {
-      if (cameraController.wasDragGesture()) return;
+    const resolveClickableHit = (clientX: number, clientY: number): string | null => {
       const rect = renderer.domElement.getBoundingClientRect();
-      pointerNdc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-      pointerNdc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(clickableTargets, true);
-      if (hits.length === 0) return;
-
+      if (hits.length === 0) return null;
       let cursor: THREE.Object3D | null = hits[0].object;
       while (cursor) {
-        if (cursor.name === 'CabanaDosTroncos') {
-          selectPoiRef.current('poi-cabana');
-          return;
-        }
-        if (cursor.name === 'PonteDoRiacho') {
-          selectPoiRef.current('poi-ponte');
-          return;
-        }
-        if (cursor.name === 'RoboCompanheiroGlb') {
-          if (robotActions.length > 1) {
-            const prevAction = robotActions[robotActiveActionIdx];
-            robotActiveActionIdx =
-              (robotActiveActionIdx + 1) % robotActions.length;
-            const nextAction = robotActions[robotActiveActionIdx];
-            nextAction.reset().play();
-            prevAction.crossFadeTo(nextAction, 0.35, true);
-          }
-          return;
-        }
-        if (cursor.name === 'CocoPersonagemProvisorio') {
-          selectPoiRef.current(null);
-          setCameraModeRef.current('follow');
-          coco.getTargetWorldPosition(_cocoTargetVec);
-          cameraController.setMode('follow', _cocoTargetVec);
-          return;
+        if (
+          cursor.name === 'CabanaDosTroncos' ||
+          cursor.name === 'PonteDoRiacho' ||
+          cursor.name === 'QuadroDeDescobertas' ||
+          cursor.name === 'RoboCompanheiroGlb' ||
+          cursor.name === 'CocoPersonagemProvisorio'
+        ) {
+          return cursor.name;
         }
         cursor = cursor.parent;
       }
+      return null;
     };
+
+    const handlePointerMove = (event: MouseEvent) => {
+      const hitName = resolveClickableHit(event.clientX, event.clientY);
+      renderer.domElement.style.cursor = hitName ? 'pointer' : 'grab';
+    };
+
+    const handleCanvasClick = (event: MouseEvent) => {
+      if (cameraController.wasDragGesture()) return;
+      const hitName = resolveClickableHit(event.clientX, event.clientY);
+      if (!hitName) return;
+      if (hitName === 'QuadroDeDescobertas') {
+        selectPoiRef.current('poi-quadro');
+        openDiscoveryBoardRef.current();
+        return;
+      }
+      if (hitName === 'CabanaDosTroncos') {
+        selectPoiRef.current('poi-cabana');
+        return;
+      }
+      if (hitName === 'PonteDoRiacho') {
+        selectPoiRef.current('poi-ponte');
+        return;
+      }
+      if (hitName === 'RoboCompanheiroGlb') {
+        if (robotActions.length > 1) {
+          const prevAction = robotActions[robotActiveActionIdx];
+          robotActiveActionIdx = (robotActiveActionIdx + 1) % robotActions.length;
+          const nextAction = robotActions[robotActiveActionIdx];
+          nextAction.reset().play();
+          prevAction.crossFadeTo(nextAction, 0.35, true);
+        }
+        return;
+      }
+      if (hitName === 'CocoPersonagemProvisorio') {
+        selectPoiRef.current(null);
+        setCameraModeRef.current('follow');
+        coco.getTargetWorldPosition(_cocoTargetVec);
+        cameraController.setMode('follow', _cocoTargetVec);
+      }
+    };
+    renderer.domElement.addEventListener('mousemove', handlePointerMove);
     renderer.domElement.addEventListener('click', handleCanvasClick);
 
     // ResizeObserver para responsividade fluida desktop/mobile
@@ -538,6 +547,10 @@ export function WorldCanvas3D({
         }
       }
       structures.update(simElapsed, nightFactor);
+      const isStudyingAtBoard =
+        cocoPose.currentTargetId === 'quadro-de-campo' ||
+        liveStateRef.current.selectedPoiId === 'poi-quadro';
+      discoveryBoard.update(simElapsed, nightFactor, isStudyingAtBoard);
       coco.update(simElapsed, cocoPose);
 
       coco.getTargetWorldPosition(_cocoTargetVec);
@@ -612,6 +625,7 @@ export function WorldCanvas3D({
             ...(isConversationCycle ? {} : { thoughtQuote: thought.text }),
             memoryGraph: activeMemoryRepo.getState(),
             researchNotes: cocoMind.getResearchNotes(),
+            openQuestions: mindSnap.interests.openQuestions,
             recentThoughts: cognitiveEngine.getRecentThoughts(),
             activeGoals: mindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
             activeInvestigations: mindSnap.interests.investigations.filter(
@@ -651,6 +665,7 @@ export function WorldCanvas3D({
               vitals: snap.vitals,
               memoryGraph: activeMemoryRepo.getState(),
               researchNotes: cocoMind.getResearchNotes(),
+              openQuestions: mindSnap.interests.openQuestions,
               recentThoughts: cognitiveEngine.getRecentThoughts(),
               activeGoals: mindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
               activeInvestigations: mindSnap.interests.investigations.filter(
@@ -674,9 +689,61 @@ export function WorldCanvas3D({
         cognitiveEngine.restoreState(cachedRuntime.cognitiveState);
       }
 
+      const syncBoardAndMindToHud = () => {
+        if (isDisposed || !cognitiveEngine) return;
+        const mindSnap = cocoMind.getState();
+        if (!activeRepo) {
+          saveSessionRuntimeRef.current({
+            mindState: mindSnap,
+            cognitiveState: cognitiveEngine.exportState(),
+          });
+        } else {
+          void mindPersistence.flushAll();
+        }
+        const snap = autonomyEngine?.getSnapshot();
+        if (!snap) return;
+        syncAutonomyStateRef.current({
+          behaviorState: snap.behaviorState,
+          behaviorLabel: snap.behaviorLabel,
+          currentActionText: snap.currentActionText,
+          zoneLabel: snap.zoneLabel,
+          vitals: snap.vitals,
+          memoryGraph: activeMemoryRepo.getState(),
+          researchNotes: cocoMind.getResearchNotes(),
+          openQuestions: mindSnap.interests.openQuestions,
+          recentThoughts: cognitiveEngine.getRecentThoughts(),
+          activeGoals: mindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
+          activeInvestigations: mindSnap.interests.investigations.filter(
+            (inv) => inv.status === 'active' || inv.status === 'paused',
+          ),
+          cognitiveActivity: cognitiveEngine.getLiveActivity(),
+          memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
+          operationalHistory: cognitiveEngine.getOperationalHistory(),
+        });
+      };
+
       registerCognitiveBridgeRef.current({
         discuss: async (input) => cognitiveEngine!.discussWithPlayer(input),
         studyNote: async (noteId) => cognitiveEngine!.studyResearchNote(noteId),
+        consultBoard: (reason) => {
+          cognitiveEngine!.consultDiscoveryBoard(reason);
+          syncBoardAndMindToHud();
+        },
+        recordBoardIdea: (input) => {
+          const res = cognitiveEngine!.recordBoardIdea(input);
+          syncBoardAndMindToHud();
+          return res;
+        },
+        recordBoardHypothesis: (input) => {
+          const res = cognitiveEngine!.recordBoardHypothesis(input);
+          syncBoardAndMindToHud();
+          return res;
+        },
+        recordBoardEvidence: (input) => {
+          const res = cognitiveEngine!.recordBoardEvidence(input);
+          syncBoardAndMindToHud();
+          return res;
+        },
       });
 
       registerThoughtEncouragedRef.current((quote) => {
@@ -727,6 +794,7 @@ export function WorldCanvas3D({
         vitals: initialSnap.vitals,
         memoryGraph: activeMemoryRepo.getState(),
         researchNotes: cocoMind.getResearchNotes(),
+        openQuestions: initialMindSnap.interests.openQuestions,
         recentThoughts: cognitiveEngine.getRecentThoughts(),
         activeGoals: initialMindSnap.goals.filter((g) => g.status === 'active' || g.status === 'pending'),
         activeInvestigations: initialMindSnap.interests.investigations.filter(
@@ -773,6 +841,7 @@ export function WorldCanvas3D({
       timer.dispose();
       unregisterSnapshot();
       resizeObserver.disconnect();
+      renderer.domElement.removeEventListener('mousemove', handlePointerMove);
       renderer.domElement.removeEventListener('click', handleCanvasClick);
       cameraController.dispose();
       controllerRef.current = null;
@@ -782,6 +851,7 @@ export function WorldCanvas3D({
       loadedAssetsHandle?.dispose();
       coco.dispose();
       nature.dispose();
+      discoveryBoard.dispose();
       structures.dispose();
       terrainAndRiver.dispose();
       environment.dispose();
@@ -953,7 +1023,7 @@ export function WorldCanvas3D({
 
       {/* POPUP INFORMATIVO DO PINO SELECIONADO */}
       {selectedPoi && (
-        <div className="hidden sm:flex absolute bottom-16 left-3 z-20 max-w-xs bg-surface-container-lowest/95 p-2.5 rounded-xl shadow-lg border border-outline-variant/30 flex-col gap-1">
+        <div className="flex absolute bottom-16 left-3 z-20 max-w-xs bg-surface-container-lowest/95 p-3 rounded-xl shadow-lg border border-outline-variant/30 flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-label-md text-[12px] text-primary flex items-center gap-1">
               <span className="material-symbols-outlined text-[15px]">
@@ -973,6 +1043,16 @@ export function WorldCanvas3D({
           <p className="font-body-sm text-[12px] text-on-surface-variant">
             {selectedPoi.description}
           </p>
+          {selectedPoi.id === 'poi-quadro' && (
+            <button
+              type="button"
+              onClick={() => openDiscoveryBoard()}
+              className="min-h-[40px] px-3 py-1.5 rounded-lg bg-primary text-on-primary font-label-sm text-[12px] flex items-center justify-center gap-1.5 hover:opacity-95 transition-opacity cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">science</span>
+              <span>Abrir Quadro de Descobertas</span>
+            </button>
+          )}
         </div>
       )}
 

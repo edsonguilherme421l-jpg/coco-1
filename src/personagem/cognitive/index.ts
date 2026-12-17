@@ -83,4 +83,11 @@ export {
   type OperationalActivityCategory,
   type OperationalActivityEntry,
 } from './memoryImportanceGate';
+export {
+  buildDiscoveryBoardDigest,
+  evaluateDiscoveryBoardNeed,
+  type DiscoveryBoardNeedDecision,
+  type DiscoveryBoardTrackerState,
+  type DiscoveryBoardVisitReason,
+} from './boardNeedEvaluator';
 

@@ -51,6 +51,16 @@ export const INITIAL_WORLD_BIOME: WorldBiomeState = {
       worldPosition: { x: 0.2, y: 0.3, z: 4.1 },
       previewProjection: { topPercent: 72, leftPercent: 44 },
     },
+    {
+      id: 'poi-quadro',
+      label: 'Quadro de Descobertas',
+      description:
+        'Quadro de madeira do pequeno laboratório na floresta para estudos, hipóteses e descobertas do Coco.',
+      category: 'fieldboard',
+      icon: 'science',
+      worldPosition: { x: -5.5, y: 1.55, z: -1.6 },
+      previewProjection: { topPercent: 42, leftPercent: 25 },
+    },
   ],
 };
 

@@ -13,6 +13,7 @@ import type {
   CocoResearchNoteStatus,
 } from '../mind/types';
 import type { OperationalActivityEntry } from './memoryImportanceGate';
+import type { DiscoveryBoardTrackerState } from './boardNeedEvaluator';
 import type { MemoryEdge, MemoryEdgeRelation, MemoryNode } from '../../memoria/types';
 
 export type CognitivePhase =
@@ -284,6 +285,7 @@ export interface CognitiveEngineSnapshot {
   blockedTargetCounts?: Record<string, number>;
   evolutionHistory?: MemoryEvolutionEvent[];
   operationalHistory?: OperationalActivityEntry[];
+  boardTracker?: DiscoveryBoardTrackerState;
 }
 
 export interface CognitiveAutonomyBridge {
@@ -307,6 +309,7 @@ export interface CentralReasoningRequest {
   focusCommitmentCycles?: number;
   blockedGoalCounts?: Record<string, number>;
   blockedTargetCounts?: Record<string, number>;
+  boardTracker?: DiscoveryBoardTrackerState;
 }
 
 export interface CentralReasoningResponse {
