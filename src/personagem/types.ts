@@ -22,7 +22,12 @@ export interface ExplorerProfile {
   vitals: ExplorerVitals;
 }
 
-export type ItemRarity = 'Comum' | 'Raro' | 'Relíquia';
+export type ItemRarity =
+  | 'Comum'
+  | 'Incomum'
+  | 'Raro'
+  | 'Tesouro do bosque'
+  | 'Relíquia';
 
 export interface InventoryItem {
   id: string;

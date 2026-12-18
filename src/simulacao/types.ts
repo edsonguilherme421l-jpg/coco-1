@@ -104,6 +104,8 @@ export interface AutonomySyncPayload {
   memoryEvolutionHistory?: MemoryEvolutionEvent[];
   operationalHistory?: OperationalActivityEntry[];
   graphPulse?: GraphPulseWindow;
+  /** Sacola atualizada (Fase 2B: itens escondidos coletados). */
+  inventory?: InventoryItem[];
 }
 
 export interface SessionCognitiveRuntimeCache {
