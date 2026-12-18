@@ -10,6 +10,7 @@ export interface CocoRenderPose {
   lookYawOffset: number;
   poseMode: CocoPoseMode;
   speedNormalized: number;
+  socialActivity?: 'none' | 'jazz' | 'robot' | 'investigating_invite';
 }
 
 export interface CocoCharacterSystem {
@@ -214,15 +215,17 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
     headPivot.add(ear, earInner);
   }
 
-  // Olhos expressivos
+  // Olhos expressivos (fecham de leve ouvindo jazz)
   const eyeGeo = trackGeo(new THREE.IcosahedronGeometry(0.068, 0));
   const pupilGeo = trackGeo(new THREE.IcosahedronGeometry(0.042, 0));
+  const eyeMeshes: THREE.Mesh[] = [];
   for (const xSign of [-1, 1]) {
     const eye = new THREE.Mesh(eyeGeo, matEyeWhite);
     eye.position.set(xSign * 0.11, 0.21, 0.28);
     const pupil = new THREE.Mesh(pupilGeo, matEyePupil);
     pupil.position.set(xSign * 0.11, 0.21, 0.32);
     headPivot.add(eye, pupil);
+    eyeMeshes.push(eye, pupil);
   }
 
   // Topete low poly
@@ -290,10 +293,31 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
         headPivot.rotation.y = pose?.lookYawOffset ?? Math.sin(elapsedTime * 0.5) * 0.12;
         headPivot.rotation.x = 0.12 + Math.sin(elapsedTime * 0.9) * 0.03;
         tail.rotation.y = Math.sin(elapsedTime * 0.9) * 0.08;
+      } else if (pose?.socialActivity === 'jazz') {
+        // Ouvindo jazz: balança no ritmo, olhinhos fechados.
+        const sway = Math.sin(elapsedTime * 2.4);
+        bodyRoot.position.y = Math.abs(Math.sin(elapsedTime * 2.4)) * 0.035;
+        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0, 0.2);
+        bodyRoot.rotation.z = sway * 0.09;
+        legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, 0.06, 0.2);
+        legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -0.04, 0.2);
+        armPivots[0].rotation.x = Math.sin(elapsedTime * 2.4 + 0.6) * 0.35;
+        armPivots[1].rotation.x = Math.sin(elapsedTime * 2.4 + Math.PI + 0.6) * 0.35;
+        torso.scale.y = 1.15 + Math.sin(elapsedTime * 4.8) * 0.02;
+        headPivot.rotation.y = sway * 0.18;
+        headPivot.rotation.x = 0.08 + Math.sin(elapsedTime * 2.4) * 0.05;
+        tail.rotation.y = Math.sin(elapsedTime * 2.4) * 0.3;
+        eyeMeshes.forEach((eye) => {
+          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 0.16, 0.18);
+        });
       } else {
         // Modo observando: postura atenta e curiosa
         bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, 0, 0.2);
         bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0, 0.2);
+        bodyRoot.rotation.z = THREE.MathUtils.lerp(bodyRoot.rotation.z, 0, 0.2);
+        eyeMeshes.forEach((eye) => {
+          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 1, 0.18);
+        });
 
         legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, 0.06, 0.2);
         legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -0.04, 0.2);

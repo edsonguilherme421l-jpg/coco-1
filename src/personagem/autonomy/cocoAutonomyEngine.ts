@@ -141,6 +141,15 @@ export class CocoAutonomyEngine {
   private lastPlayerCallAtSec = -100;
   private lastWorldNoticeAtSec = -100;
 
+  // Interativos Fase 2A: convite pra investigar, jazz e robô amigo.
+  private lastInviteAtSec = -100;
+  private inviteCounter = 0;
+  private lastRobotInteractionAtSec = -100;
+  private lastJazzNoticeAtSec = -100;
+  private robotFriendshipLevel = 0;
+  private socialActivity: CocoAutonomySnapshot['socialActivity'] = 'none';
+  private socialActivityUntilSec = -1;
+
   constructor(options: CocoAutonomyEngineOptions) {
     this.navMap = options.navigationMap;
     this.cognitiveAdvisor = options.cognitiveAdvisor;
@@ -195,6 +204,11 @@ export class CocoAutonomyEngine {
         attentionPercent: Math.round(this.attentionPercent),
       },
       isCrossingBridge: isOnBridgeCorridor(this.x, this.z, 0.85),
+      socialActivity:
+        this.elapsedSec <= this.socialActivityUntilSec
+          ? this.socialActivity
+          : 'none',
+      robotFriendshipLevel: this.robotFriendshipLevel,
     };
   }
 
@@ -284,6 +298,222 @@ export class CocoAutonomyEngine {
     };
     const options = thoughts[kind];
     return options[Math.floor(this.rng() * options.length)];
+  }
+
+
+  /**
+   * Jogador apontou um lugar do bosque ("olha aquilo ali!").
+   * Convite, não ordem: ele aceita se estiver curioso e com energia,
+   * valida se dá pra chegar e recusa com honestidade se não der.
+   */
+  public inviteInvestigatePoint(
+    point: WorldPoint2D,
+    label = 'cantinho do bosque',
+  ): {
+    accepted: boolean;
+    thought: string | null;
+    standPoint: WorldPoint2D | null;
+  } {
+    if (this.elapsedSec - this.lastInviteAtSec < 6) {
+      return { accepted: false, thought: null, standPoint: null };
+    }
+    this.lastInviteAtSec = this.elapsedSec;
+
+    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
+      this.lookAtWorldPoint = { ...point };
+      return {
+        accepted: false,
+        thought: 'Quero ver sim... mas agora tô recarregando as patinhas. Me mostra daqui a pouco? 🍃',
+        standPoint: null,
+      };
+    }
+    if (this.curiosityPercent < 32) {
+      this.lookAtWorldPoint = { ...point };
+      return {
+        accepted: false,
+        thought: 'Hmm, agora tô concentrado em outra coisa. Daqui a pouco eu vou espiar.',
+        standPoint: null,
+      };
+    }
+    if (Math.hypot(point.x, point.z) > 22.5) {
+      return {
+        accepted: false,
+        thought: 'Ali é longe demais pras minhas patinhas... não consigo chegar.',
+        standPoint: null,
+      };
+    }
+
+    // Ponto seguro de parada perto do lugar apontado (nunca dentro da
+    // planta/pedra/água). Se o ponto seguro ficar longe demais do
+    // apontado, é inalcançável de verdade.
+    const towardCoco = Math.atan2(this.x - point.x, this.z - point.z);
+    const preferred = {
+      x: point.x + Math.sin(towardCoco) * 1.05,
+      z: point.z + Math.cos(towardCoco) * 1.05,
+    };
+    const standPoint = this.navMap.findNearestWalkableSpot(preferred, point);
+    const standDist = Math.hypot(standPoint.x - point.x, standPoint.z - point.z);
+    const route = this.navMap.buildRoute({ x: this.x, z: this.z }, standPoint);
+    if (standDist > 2.4 || route.length === 0) {
+      this.lookAtWorldPoint = { ...point };
+      return {
+        accepted: false,
+        thought: 'Ali eu não consigo chegar... o caminho fecha antes. Me mostra outro cantinho?',
+        standPoint: null,
+      };
+    }
+
+    this.inviteCounter += 1;
+    const target: WorldInterestTarget = {
+      id: `convite-jogador-${this.inviteCounter}`,
+      label,
+      zoneLabel:
+        point.x > getRiverCenterX(point.z)
+          ? 'Setor Leste • Lugar apontado por você'
+          : 'Setor Oeste • Lugar apontado por você',
+      category: 'player_invite',
+      standPoint,
+      lookAtPoint: { ...point },
+      arrivalRadius: 0.55,
+      observeActionText: `Investigando o lugar que você apontou: ${label}`,
+      approachActionText: `Indo espiar o lugar que você apontou: ${label}`,
+      thoughtHint: `Você me mostrou ${label}. Vou guardar esse cantinho na memória.`,
+      weight: 1,
+    };
+    this.currentTarget = target;
+    this.currentRoute = route;
+    this.routeIndex = 0;
+    this.behaviorState = 'approaching_interest';
+    this.stateTimer = 0;
+    this.resumingPreviousDestination = false;
+    this.recoveryAttemptsForLeg = 0;
+    this.lookAtWorldPoint = { ...point };
+    this.currentActionText = target.approachActionText;
+    this.curiosityPercent = clamp(this.curiosityPercent + 4, 25, 100);
+    this.resetAntiStuckCounters();
+    this.emitEvent('state_changed');
+    return {
+      accepted: true,
+      thought: 'Opa, você viu alguma coisa ali? Já vou espiar! 👀',
+      standPoint,
+    };
+  }
+
+  /**
+   * Gramofone do cantinho do jazz foi ligado/desligado.
+   * Perto, ele para pra ouvir balançando; longe e curioso, pode vir;
+   * longe sem vontade, só comenta. Desligar não interrompe nada.
+   */
+  public noticeJazzCorner(point: WorldPoint2D, playing: boolean): string | null {
+    if (!playing) return null;
+    if (this.elapsedSec - this.lastJazzNoticeAtSec < 10) return null;
+    this.lastJazzNoticeAtSec = this.elapsedSec;
+
+    const dist = Math.hypot(point.x - this.x, point.z - this.z);
+    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
+      return dist <= 9
+        ? 'Jazz baixinho... vou ouvir daqui, de olhinhos fechados. 🎷'
+        : null;
+    }
+
+    const jazzTarget = this.navMap.interestTargets.find(
+      (t) => t.id === 'cantinho-do-jazz',
+    );
+    if (dist <= 2.6) {
+      this.behaviorState = 'observing';
+      this.stateTimer = 0;
+      this.stateDuration = 7 + this.rng() * 3;
+      this.speedNormalized = 0;
+      this.currentTarget = jazzTarget ?? this.currentTarget;
+      this.currentRoute = [];
+      this.lookAtWorldPoint = { ...point };
+      this.currentActionText = 'Ouvindo jazz no cantinho da clareira';
+      this.socialActivity = 'jazz';
+      this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+      this.energyPercent = clamp(this.energyPercent + 3, 18, 100);
+      this.attentionPercent = clamp(this.attentionPercent + 4, 25, 100);
+      this.emitEvent('jazz_listened', 'Esse som combina com o bosque. 🎷');
+      return 'Esse som combina com o bosque. 🎷';
+    }
+    if (dist <= 11 && this.curiosityPercent >= 45 && jazzTarget) {
+      const route = this.navMap.buildRoute(
+        { x: this.x, z: this.z },
+        jazzTarget.standPoint,
+      );
+      if (route.length > 0) {
+        this.currentTarget = jazzTarget;
+        this.currentRoute = route;
+        this.routeIndex = 0;
+        this.behaviorState = 'approaching_interest';
+        this.stateTimer = 0;
+        this.currentActionText = jazzTarget.approachActionText;
+        this.resetAntiStuckCounters();
+        this.emitEvent('state_changed');
+        return 'Tá tocando jazz na clareira? Tô indo ouvir de perto! 🎷';
+      }
+    }
+    return dist <= 11 ? 'Ouvi um jazz lá da clareira... depois eu passo lá.' : null;
+  }
+
+  /**
+   * Jogador tocou no Robô da Clareira: ele faz o repertório de gestos
+   * e o Coco responde se estiver por perto. Amizade sobe devagarinho,
+   * com cooldown pra não virar spam.
+   */
+  public noticeRobotInteraction(point: WorldPoint2D): string | null {
+    if (this.elapsedSec - this.lastRobotInteractionAtSec < 7) return null;
+    this.lastRobotInteractionAtSec = this.elapsedSec;
+
+    const dist = Math.hypot(point.x - this.x, point.z - this.z);
+    if (dist > 3.0) {
+      // Longe: se estiver sociável/curioso, ele vai visitar o amigo.
+      const robotTarget = this.navMap.interestTargets.find(
+        (t) => t.id === 'robo-companheiro',
+      );
+      if (
+        robotTarget &&
+        this.behaviorState !== 'resting' &&
+        this.energyPercent >= 32 &&
+        this.curiosityPercent >= 40
+      ) {
+        const route = this.navMap.buildRoute(
+          { x: this.x, z: this.z },
+          robotTarget.standPoint,
+        );
+        if (route.length > 0) {
+          this.currentTarget = robotTarget;
+          this.currentRoute = route;
+          this.routeIndex = 0;
+          this.behaviorState = 'approaching_interest';
+          this.stateTimer = 0;
+          this.currentActionText = 'Indo visitar o Robô da Clareira';
+          this.resetAntiStuckCounters();
+          this.emitEvent('state_changed');
+          return 'O robô chamou? Tô indo visitar meu amigo! 🤖';
+        }
+      }
+      return null;
+    }
+
+    this.behaviorState = 'observing';
+    this.stateTimer = 0;
+    this.stateDuration = 4.5 + this.rng() * 1.5;
+    this.speedNormalized = 0;
+    this.currentRoute = [];
+    this.lookAtWorldPoint = { ...point };
+    this.currentActionText = 'Conversando em bipzinhos com o Robô da Clareira';
+    this.socialActivity = 'robot';
+    this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+    this.robotFriendshipLevel = Math.min(5, this.robotFriendshipLevel + 1);
+    this.attentionPercent = clamp(this.attentionPercent + 5, 25, 100);
+    const thoughts = [
+      'Bip bip! Ele disse que o riacho tá cantando hoje. 🤖',
+      'Ele acenou pra mim! A gente se entende sem palavras.',
+      'Meu amigo de lata e musgo. Gosto dele.',
+    ];
+    const thought = thoughts[Math.floor(this.rng() * thoughts.length)];
+    this.emitEvent('robot_friendship', thought);
+    return thought;
   }
 
   public step(deltaSeconds: number): CocoAutonomySnapshot {
@@ -869,7 +1099,29 @@ export class CocoAutonomyEngine {
       this.currentActionText = this.currentTarget.observeActionText;
       this.lookAtWorldPoint = this.currentTarget.lookAtPoint;
       this.curiosityPercent = clamp(this.curiosityPercent + 2.5, 25, 100);
-      this.emitEvent('arrived_at_interest', this.currentTarget.thoughtHint);
+      if (this.currentTarget.category === 'player_invite') {
+        this.stateDuration = Math.max(this.stateDuration, 5.5);
+        this.socialActivity = 'investigating_invite';
+        this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+        this.emitEvent(
+          'player_invite_investigated',
+          `Cheguei! Você tinha razão, valeu espiar ${this.currentTarget.label}. Guardei na memória. 🌿`,
+        );
+      } else if (this.currentTarget.id === 'cantinho-do-jazz') {
+        this.stateDuration = Math.max(this.stateDuration, 8);
+        this.socialActivity = 'jazz';
+        this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+        this.energyPercent = clamp(this.energyPercent + 3, 18, 100);
+        this.emitEvent('jazz_listened', this.currentTarget.thoughtHint);
+      } else if (this.currentTarget.id === 'robo-companheiro') {
+        this.stateDuration = Math.max(this.stateDuration, 5.5);
+        this.socialActivity = 'robot';
+        this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+        this.robotFriendshipLevel = Math.min(5, this.robotFriendshipLevel + 1);
+        this.emitEvent('robot_friendship', this.currentTarget.thoughtHint);
+      } else {
+        this.emitEvent('arrived_at_interest', this.currentTarget.thoughtHint);
+      }
     } else {
       if (!preserveRoute) {
         this.currentTarget = null;
@@ -1043,7 +1295,14 @@ export class CocoAutonomyEngine {
 
     let totalWeight = 0;
     const effectiveWeights = pool.map((item) => {
-      const boost = preferredTargetId && item.id === preferredTargetId ? 2.4 : 1;
+      let boost = preferredTargetId && item.id === preferredTargetId ? 2.4 : 1;
+      // Amigo é amigo: quanto mais amizade com o robô, mais ele visita sozinho.
+      if (item.id === 'robo-companheiro') {
+        boost *= 1 + this.robotFriendshipLevel * 0.45;
+      }
+      if (item.id === 'cantinho-do-jazz') {
+        boost *= 1.15;
+      }
       const w = item.weight * boost;
       totalWeight += w;
       return w;
