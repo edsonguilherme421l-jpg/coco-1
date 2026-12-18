@@ -48,12 +48,14 @@ export function WorldHudOverlay() {
     setActivePanel('memoria');
   }, []);
 
-  // ESC fecha apenas o mini-menu ou o Quadro aberto sem interromper o mundo 3D nem a cognição
+  // ESC fecha a abertura do dia, o Quadro ou o mini-menu sem interromper o mundo 3D nem a cognição
   useEffect(() => {
-    if (!activePanel && !discoveryBoardOpen) return;
+    if (!activePanel && !discoveryBoardOpen && !morningOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        if (discoveryBoardOpen) {
+        if (morningOpen) {
+          setMorningOpen(false);
+        } else if (discoveryBoardOpen) {
           closeDiscoveryBoard();
         } else {
           setActivePanel(null);
@@ -62,7 +64,7 @@ export function WorldHudOverlay() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activePanel, discoveryBoardOpen, closeDiscoveryBoard]);
+  }, [activePanel, discoveryBoardOpen, morningOpen, closeDiscoveryBoard]);
 
   const activeMeta = activePanel
     ? HUD_MENU_ITEMS.find((item) => item.id === activePanel) ?? null
