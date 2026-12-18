@@ -9,6 +9,7 @@ import {
   resolveNextHudPanel,
   type HudPanelId,
 } from './hudTypes';
+import { MorningBriefOverlay } from './MorningBriefOverlay';
 import { MentePanel } from './panels/MentePanel';
 import { SacolaPanel } from './panels/SacolaPanel';
 import { BibliotecaPanel } from './panels/BibliotecaPanel';
@@ -29,6 +30,7 @@ export function WorldHudOverlay() {
   } = state;
 
   const [activePanel, setActivePanel] = useState<HudPanelId | null>(null);
+  const [morningOpen, setMorningOpen] = useState(true);
   const [inspectedMemoryNodeId, setInspectedMemoryNodeId] = useState<string | null>(null);
   const [activeNotebookNoteId, setActiveNotebookNoteId] = useState<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
@@ -112,6 +114,15 @@ export function WorldHudOverlay() {
               </span>
             </div>
           </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setMorningOpen(true)}
+          title="Ver a abertura do dia e o pensamento do Coco"
+          className="pointer-events-auto min-h-[36px] px-3 rounded-xl bg-surface/88 backdrop-blur-md border border-outline-variant/40 shadow-md hover:bg-surface/95 transition-colors font-label-md text-[11.5px] text-on-surface-variant cursor-pointer"
+        >
+          🌿 Pensamento do dia
         </button>
 
         {/* Prévia compacta de foto capturada quando o painel Opções está fechado */}
@@ -276,6 +287,15 @@ export function WorldHudOverlay() {
       {discoveryBoardOpen && (
         <DiscoveryBoardModal onInspectMemoryNode={handleInspectMemoryNode} />
       )}
+
+      <MorningBriefOverlay
+        open={morningOpen}
+        onClose={() => setMorningOpen(false)}
+        onOpenAlbum={() => {
+          setMorningOpen(false);
+          setActivePanel('sacola');
+        }}
+      />
 
       {/* Dock inferior flutuante com botões de mini-menus */}
       <nav
