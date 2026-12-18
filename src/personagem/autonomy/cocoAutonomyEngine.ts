@@ -223,9 +223,12 @@ export class CocoAutonomyEngine {
         break;
     }
 
-    // Atualizar altura suave no terreno, rocha inicial ou ponte
+    // Atualizar altura suave no terreno, rocha inicial ou ponte.
+    // Subindo (rampa/degraus da ponte) responde mais rápido para o pé não
+    // afundar na tábua; descendo mantém a suavização gentil.
     const targetGroundY = getWalkableSurfaceY(this.x, this.z);
-    const yFactor = 1 - Math.exp(-14 * dt);
+    const yRate = targetGroundY > this.y ? 30 : 14;
+    const yFactor = 1 - Math.exp(-yRate * dt);
     this.y += (targetGroundY - this.y) * yFactor;
 
     // Mente própria (ETAPA 1): evolução temporal passiva + espelhar vitais.
