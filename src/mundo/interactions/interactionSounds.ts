@@ -139,3 +139,48 @@ export function playInviteChime(enabled: boolean): void {
   tone(ctx, 784, 988, 0.18, 0.032, 'sine');
   tone(ctx, 988, 1175, 0.24, 0.028, 'sine', 0.13);
 }
+
+/** Brilhinho de coleta de item escondido: arpejo curtinho e baixinho. */
+export function playCollectSparkle(enabled: boolean): void {
+  const ctx = getContext(enabled);
+  if (!ctx) return;
+  tone(ctx, 1046, 1046, 0.14, 0.035, 'sine');
+  tone(ctx, 1318, 1318, 0.16, 0.035, 'sine', 0.09);
+  tone(ctx, 1568, 1568, 0.22, 0.03, 'sine', 0.18);
+}
+
+/** Risquinho de lápis no papel: ruído filtrado bem baixinho. */
+export function playPencilScribble(enabled: boolean): void {
+  const ctx = getContext(enabled);
+  if (!ctx) return;
+  try {
+    const duration = 0.5;
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * duration, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const gate = Math.sin(i / 900) > 0 ? 1 : 0.25;
+      data[i] = (Math.random() * 2 - 1) * gate;
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 3400;
+    filter.Q.value = 0.9;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.018, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + duration);
+    source.connect(filter).connect(gain).connect(ctx.destination);
+    source.start();
+  } catch {
+    /* som é enfeite: nunca quebra o jogo */
+  }
+}
+
+/** Bip sonolento do robô à noite: lento, grave e baixinho. */
+export function playSleepyRobotBeep(enabled: boolean): void {
+  const ctx = getContext(enabled);
+  if (!ctx) return;
+  tone(ctx, 523, 392, 0.42, 0.022, 'sine');
+  tone(ctx, 392, 330, 0.5, 0.018, 'sine', 0.55);
+}

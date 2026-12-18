@@ -12,6 +12,30 @@ import { buildStructures } from './builders/buildStructures';
 import { buildDiscoveryBoard } from './builders/buildDiscoveryBoard';
 import { buildNature } from './builders/buildNature';
 import { buildJazzCorner, JAZZ_CORNER_POSITION } from './builders/buildJazzCorner';
+import { buildDrawingTable } from './builders/buildDrawingTable';
+import { buildHiddenItems } from './builders/buildHiddenItems';
+import {
+  HIDDEN_ITEMS,
+  buildDrawingDiaryEntry,
+  buildDrawingNode,
+  buildHiddenItemDiaryEntry,
+  buildHiddenItemNode,
+  chooseDrawing,
+  collectedItemIdsFrom,
+  currentDiscoveryCards,
+  hiddenItemById,
+  hiddenItemToInventoryItem,
+  loadFase2bSave,
+  markItemCollected,
+  nightThoughtForRound,
+  saveFase2bSave,
+  type DrawingChoice,
+  type Fase2bSave,
+  type HiddenItemDef,
+  type LastDrawingRecord,
+} from '../personagem/vida/cocoFase2b';
+import { DISCOVERY_CARD_RARITY_LABELS } from '../personagem/vida/cocoVidaPropria';
+import { INITIAL_INVENTORY_ITEMS, MAX_INVENTORY_SLOTS } from '../personagem/cocoData';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
 import { ThirdPersonCameraController } from './camera/ThirdPersonCameraController';
@@ -41,7 +65,10 @@ import {
   playInviteChime,
   playLanternClick,
   playLeafRustle,
+  playCollectSparkle,
+  playPencilScribble,
   playRobotBeeps,
+  playSleepyRobotBeep,
   playWaterDrop,
 } from './interactions/interactionSounds';
 import { createJazzPlayer } from './interactions/jazzPlayer';
@@ -119,6 +146,10 @@ export function WorldCanvas3D({
   const cocoSystemRef = useRef<CocoCharacterSystem | null>(null);
   const callCocoRef = useRef<(() => void) | null>(null);
   const [reactionText, setReactionText] = useState<string | null>(null);
+  // Fase 2B: cartão-desenho aberto ao tocar na mesa de desenho.
+  const [drawingOverlay, setDrawingOverlay] = useState<LastDrawingRecord | null>(null);
+  const setDrawingOverlayRef = useRef(setDrawingOverlay);
+  setDrawingOverlayRef.current = setDrawingOverlay;
   const reactionTimerRef = useRef<number | null>(null);
   const showReactionRef = useRef((text: string) => {
     setReactionText(text);
@@ -223,6 +254,8 @@ export function WorldCanvas3D({
       // Acabou o tempo do jazz: gramofone desliga junto, sem religar sozinho.
       if (jazzCorner.isPlaying()) jazzCorner.toggle();
     });
+    const drawingTable = buildDrawingTable(materials);
+    const hiddenItems = buildHiddenItems(materials);
     const coco = buildCocoPlaceholder();
     cocoSystemRef.current = coco;
 
@@ -251,6 +284,8 @@ export function WorldCanvas3D({
       discoveryBoard.group,
       nature.group,
       jazzCorner.group,
+      drawingTable.group,
+      hiddenItems.group,
       coco.group,
       extrasGroup,
       interactiveEffects.group,
@@ -362,6 +397,8 @@ export function WorldCanvas3D({
       nature.plantHitMesh,
       terrainAndRiver.riverMesh,
       jazzCorner.group,
+      drawingTable.group,
+      hiddenItems.group,
       terrainAndRiver.group,
     ];
 
@@ -391,6 +428,8 @@ export function WorldCanvas3D({
             cursor.name === 'PlantaInterativa' ||
             cursor.name === 'RiachoPoligonal' ||
             cursor.name === 'CantinhoDoJazz' ||
+            cursor.name === 'MesaDeDesenho' ||
+            cursor.name.startsWith('ItemEscondido:') ||
             cursor.name === 'TerrenoFloresta' ||
             cursor.name === 'LanternaDaCabana'
           ) {
@@ -451,6 +490,164 @@ export function WorldCanvas3D({
     let prevCocoTargetId: string | null = null;
     let prevCocoBehavior = '';
     let jazzNotesAccumulator = 0;
+
+    // --- Fase 2B: mesa de desenho, itens escondidos e noite de verdade ---
+    let fase2bSave: Fase2bSave = loadFase2bSave();
+    const collectedItems = new Set<string>(fase2bSave.collectedItemIds);
+    for (const id of collectedItems) hiddenItems.setCollected(id);
+    let memoryRepoFor2b: import('../memoria/memoryRepository').MemoryGraphRepository | null = null;
+    let drawingTimer: number | null = null;
+    let drawingInProgress = false;
+    const itemHintAtMs = new Map<string, number>();
+    let nightThoughtRound = 0;
+    let lastNightThoughtAtMs = 0;
+    let lastSleepyBeepAtMs = 0;
+    let prevCircadianPhase = liveStateRef.current.circadianPhase;
+    let wasDrawingVisit = false;
+
+    const fase2bInventory = () => [
+      ...HIDDEN_ITEMS.filter((item) => collectedItems.has(item.id)).map(
+        hiddenItemToInventoryItem,
+      ),
+      ...INITIAL_INVENTORY_ITEMS,
+    ].slice(0, MAX_INVENTORY_SLOTS);
+
+    const syncFase2bToHud = (thought?: string) => {
+      if (!autonomyEngine) return;
+      const snap = autonomyEngine.getSnapshot();
+      syncAutonomyStateRef.current({
+        behaviorState: snap.behaviorState,
+        behaviorLabel: snap.behaviorLabel,
+        currentActionText: snap.currentActionText,
+        zoneLabel: snap.zoneLabel,
+        vitals: snap.vitals,
+        ...(thought ? { thoughtQuote: thought } : {}),
+        ...(memoryRepoFor2b
+          ? { memoryGraph: memoryRepoFor2b.getState() }
+          : {}),
+        inventory: fase2bInventory(),
+      });
+      if (thought) showReactionRef.current(thought);
+    };
+
+    const collectHiddenItem = (def: HiddenItemDef) => {
+      if (collectedItems.has(def.id)) return;
+      collectedItems.add(def.id);
+      const marked = markItemCollected(fase2bSave, def.id);
+      fase2bSave = marked.save;
+      saveFase2bSave(fase2bSave);
+      hiddenItems.setCollected(def.id);
+      if (memoryRepoFor2b) {
+        memoryRepoFor2b.addNode(buildHiddenItemNode(def));
+        memoryRepoFor2b.addDiaryEntry?.(buildHiddenItemDiaryEntry(def));
+      }
+      const pos = hiddenItems.getWorldPosition(def.id, new THREE.Vector3());
+      if (pos) interactiveEffects.spawnSparkles(pos);
+      playCollectSparkle(liveStateRef.current.audioEnabled);
+      syncFase2bToHud(def.collectThought);
+    };
+
+    const completeDrawing = (choice: DrawingChoice) => {
+      drawingInProgress = false;
+      const node = buildDrawingNode(choice);
+      if (node && memoryRepoFor2b) {
+        memoryRepoFor2b.addNode(node);
+      }
+      const diary = buildDrawingDiaryEntry(choice);
+      if (diary && memoryRepoFor2b) {
+        memoryRepoFor2b.addDiaryEntry?.(diary);
+      }
+      if (choice.kind === 'nova-descoberta' && choice.card) {
+        if (!fase2bSave.drawnSourceIds.includes(choice.card.sourceId)) {
+          fase2bSave = {
+            ...fase2bSave,
+            drawnSourceIds: [...fase2bSave.drawnSourceIds, choice.card.sourceId],
+          };
+        }
+      }
+      // Número do cartão-desenho no álbum, depois de registrar de verdade.
+      let cardNumber: number | undefined;
+      if (node && memoryRepoFor2b) {
+        const cards = currentDiscoveryCards(
+          memoryRepoFor2b.getState().nodes,
+          cocoMind.getResearchNotes(),
+        );
+        cardNumber = cards.find((c) => c.sourceId === node.id)?.number;
+      }
+      const record: LastDrawingRecord = {
+        kind: choice.kind,
+        title: choice.title,
+        description: choice.description,
+        rarity: choice.card?.rarity,
+        cardNumber,
+        flavor: choice.card?.flavor,
+        drawnAtIso: new Date().toISOString(),
+      };
+      fase2bSave = { ...fase2bSave, lastDrawing: record };
+      saveFase2bSave(fase2bSave);
+      const pos = drawingTable.getWorldPosition(new THREE.Vector3());
+      interactiveEffects.spawnSparkles(pos);
+      syncFase2bToHud(choice.thought);
+    };
+
+    const startDrawingSession = () => {
+      if (drawingInProgress || !memoryRepoFor2b) return;
+      drawingInProgress = true;
+      const cards = currentDiscoveryCards(
+        memoryRepoFor2b.getState().nodes,
+        cocoMind.getResearchNotes(),
+      );
+      const choice = chooseDrawing(cards, fase2bSave.drawnSourceIds);
+      playPencilScribble(liveStateRef.current.audioEnabled);
+      if (drawingTimer) window.clearTimeout(drawingTimer);
+      drawingTimer = window.setTimeout(() => {
+        drawingTimer = null;
+        if (isDisposed) return;
+        const snap = autonomyEngine?.getSnapshot();
+        // Se ele saiu da mesa no meio, o desenho não termina — sem cartão.
+        if (
+          snap?.currentTargetId === 'mesa-de-desenho' &&
+          snap.behaviorState === 'observing'
+        ) {
+          completeDrawing(choice);
+        } else {
+          drawingInProgress = false;
+        }
+      }, 4600);
+    };
+
+    const openDrawingOverlay = () => {
+      const last = fase2bSave.lastDrawing;
+      setDrawingOverlayRef.current(
+        last ?? {
+          kind: 'rabisco',
+          title: 'Mesa de desenho',
+          description:
+            'Ele ainda não desenhou nada aqui. Quando descobrir algo novo, o desenho assinado aparece nesta mesa — e vai pro álbum da sacola.',
+          drawnAtIso: new Date().toISOString(),
+        },
+      );
+    };
+
+    const tapDrawingTable = () => {
+      openDrawingOverlay();
+      if (!autonomyEngine) return;
+      const result = autonomyEngine.inviteDrawAtTable();
+      if (result.thought) syncThought(result.thought);
+    };
+
+    const tapHiddenItem = (itemId: string) => {
+      const def = hiddenItemById(itemId);
+      if (!def || collectedItems.has(def.id)) return;
+      const pos = hiddenItems.getWorldPosition(def.id, new THREE.Vector3());
+      if (pos) interactiveEffects.spawnSparkles(pos);
+      // Convite, não ordem: ele vai se estiver curioso e com energia;
+      // a coleta acontece quando ele chega pertinho do segredo.
+      inviteInvestigate(
+        new THREE.Vector3(def.standPoint.x, 0.1, def.standPoint.z),
+        'aquele brilhinho escondido',
+      );
+    };
 
     const labelForPoint = (point: THREE.Vector3, fallback: string): string => {
       let bestLabel = fallback;
@@ -621,6 +818,14 @@ export function WorldCanvas3D({
       }
       if (hit.name === 'CantinhoDoJazz') {
         toggleJazz();
+        return;
+      }
+      if (hit.name === 'MesaDeDesenho') {
+        tapDrawingTable();
+        return;
+      }
+      if (hit.name.startsWith('ItemEscondido:')) {
+        tapHiddenItem(hit.name.slice('ItemEscondido:'.length));
         return;
       }
       if (hit.name === 'RoboCompanheiroGlb') {
@@ -844,6 +1049,67 @@ export function WorldCanvas3D({
       }
       prevCocoTargetId = cocoPose.currentTargetId;
       prevCocoBehavior = cocoPose.behaviorState;
+      // --- Fase 2B no loop: noite de verdade, itens e desenho ---
+      const isNightNow = phase === 'night';
+      if (phase !== prevCircadianPhase) {
+        prevCircadianPhase = phase;
+        engine.setNightMode(isNightNow);
+        if (isNightNow && !paused) {
+          // Anoiteceu: pensamento quieto de boas-vindas à noite.
+          lastNightThoughtAtMs = performance.now();
+          syncThought(nightThoughtForRound(nightThoughtRound++));
+        }
+      }
+      if (robotMixer) {
+        // Robô sonolento à noite: gestos bem devagarinhos.
+        robotMixer.timeScale = isNightNow ? 0.32 : 1;
+      }
+      if (
+        isNightNow &&
+        !paused &&
+        performance.now() - lastSleepyBeepAtMs > 30000
+      ) {
+        lastSleepyBeepAtMs = performance.now();
+        playSleepyRobotBeep(liveStateRef.current.audioEnabled);
+      }
+      if (
+        isNightNow &&
+        !paused &&
+        (cocoPose.behaviorState === 'observing' ||
+          cocoPose.behaviorState === 'resting') &&
+        performance.now() - lastNightThoughtAtMs > 55000
+      ) {
+        lastNightThoughtAtMs = performance.now();
+        syncThought(nightThoughtForRound(nightThoughtRound++));
+      }
+      hiddenItems.update(simElapsed, nightFactor);
+      const isDrawingNow =
+        cocoPose.currentTargetId === 'mesa-de-desenho' &&
+        cocoPose.behaviorState === 'observing';
+      drawingTable.update(simElapsed, isDrawingNow);
+      if (isDrawingNow && !wasDrawingVisit) {
+        startDrawingSession();
+      }
+      wasDrawingVisit = isDrawingNow;
+      if (!paused && cocoPose.behaviorState !== 'resting') {
+        for (const def of HIDDEN_ITEMS) {
+          if (collectedItems.has(def.id)) continue;
+          const distToItem = Math.hypot(
+            def.position.x - cocoPose.x,
+            def.position.z - cocoPose.z,
+          );
+          if (distToItem <= 1.15) {
+            // Ele encontrou o segredo (sozinho ou pelo convite do toque).
+            collectHiddenItem(def);
+          } else if (distToItem <= 2.7) {
+            const lastHint = itemHintAtMs.get(def.id) ?? 0;
+            if (performance.now() - lastHint > 50000) {
+              itemHintAtMs.set(def.id, performance.now());
+              syncThought(def.hintThought);
+            }
+          }
+        }
+      }
       structures.update(simElapsed, nightFactor);
       const isStudyingAtBoard =
         cocoPose.currentTargetId === 'quadro-de-campo' ||
@@ -1102,6 +1368,22 @@ export function WorldCanvas3D({
         memoryEvolutionHistory: cognitiveEngine.getEvolutionHistory(),
         operationalHistory: cognitiveEngine.getOperationalHistory(),
       });
+      // Fase 2B: coleta também vive no grafo de memória — mescla os dois
+      // pra item coletado nunca reaparecer, mesmo em save antigo.
+      memoryRepoFor2b = activeMemoryRepo;
+      for (const id of collectedItemIdsFrom(
+        fase2bSave,
+        activeMemoryRepo.getState().nodes,
+      )) {
+        if (!collectedItems.has(id)) {
+          collectedItems.add(id);
+          hiddenItems.setCollected(id);
+        }
+      }
+      autonomyEngine.setNightMode(
+        liveStateRef.current.circadianPhase === 'night',
+      );
+      syncFase2bToHud();
       void cognitiveEngine.runCycle({ kind: 'light', trigger: 'resumption' });
 
       tick();
@@ -1193,6 +1475,20 @@ export function WorldCanvas3D({
           ...project(-3.8, 1.2, -1.8),
           world: [-3.8, 1.2, -1.8],
         }),
+        drawingTableScreenPos: () => {
+          const pos = drawingTable.getWorldPosition(new THREE.Vector3());
+          return { ...project(pos.x, pos.y, pos.z), world: pos.toArray() };
+        },
+        tapDrawingTable,
+        inviteDraw: () => autonomyEngine?.inviteDrawAtTable() ?? null,
+        lastDrawing: () => fase2bSave.lastDrawing,
+        collectedItems: () => [...collectedItems],
+        hiddenItemScreenPos: (itemId: string) => {
+          const pos = hiddenItems.getWorldPosition(itemId, new THREE.Vector3());
+          if (!pos) return null;
+          return { ...project(pos.x, pos.y, pos.z), world: pos.toArray() };
+        },
+        tapHiddenItem,
         rippleAt: (x: number, z: number) => {
           const point = new THREE.Vector3(x, 0.12, z);
           interactiveEffects.spawnRipple(point);
@@ -1226,8 +1522,11 @@ export function WorldCanvas3D({
       unregisterCallCoco();
       callCocoRef.current = null;
       robotRepertoireTimers.forEach((t) => window.clearTimeout(t));
+      if (drawingTimer) window.clearTimeout(drawingTimer);
       jazzPlayer.dispose();
       jazzCorner.dispose();
+      drawingTable.dispose();
+      hiddenItems.dispose();
       interactiveEffects.dispose();
       controllerRef.current = null;
       cocoSystemRef.current = null;
@@ -1597,6 +1896,64 @@ export function WorldCanvas3D({
           )}
         </div>
       </div>
+      )}
+
+      {/* Fase 2B: desenho/cartão aberto ao tocar na mesa de desenho */}
+      {drawingOverlay && (
+        <div
+          className="absolute inset-0 z-30 flex items-center justify-center bg-black/35 p-4"
+          role="dialog"
+          aria-label={`Desenho do Coco: ${drawingOverlay.title}`}
+          onClick={() => setDrawingOverlay(null)}
+        >
+          <article
+            className="w-full max-w-sm rounded-2xl border border-outline-variant/40 bg-[#f6efdb] p-5 shadow-xl rotate-[-0.6deg]"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant">
+              <span className="font-label-sm uppercase tracking-wider">
+                {drawingOverlay.kind === 'nova-descoberta'
+                  ? 'Desenho assinado · foi pro álbum'
+                  : drawingOverlay.kind === 'memoria-querida'
+                    ? 'Redesenho de memória querida'
+                    : 'Rabisco de treino'}
+              </span>
+              {drawingOverlay.cardNumber !== undefined && (
+                <span className="font-mono tabular-nums font-semibold">
+                  Nº {String(drawingOverlay.cardNumber).padStart(3, '0')}
+                </span>
+              )}
+            </div>
+            <h3 className="font-title-sm text-[18px] text-on-surface mt-2 leading-snug">
+              {drawingOverlay.title}
+            </h3>
+            {drawingOverlay.rarity && (
+              <p className="font-label-sm text-[12px] text-primary mt-0.5">
+                {DISCOVERY_CARD_RARITY_LABELS[drawingOverlay.rarity]}
+              </p>
+            )}
+            <p className="font-body-sm text-[13px] leading-relaxed text-on-surface-variant mt-2">
+              {drawingOverlay.description}
+            </p>
+            {drawingOverlay.flavor && (
+              <p className="font-body-sm text-[12px] italic text-secondary mt-2">
+                {drawingOverlay.flavor}
+              </p>
+            )}
+            <div className="flex items-end justify-between mt-4">
+              <span className="font-body-sm text-[12px] text-on-surface-variant italic">
+                — Coco 🐾
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawingOverlay(null)}
+                className="px-3 py-1.5 rounded-full bg-primary text-on-primary font-label-sm text-[12px] cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </article>
+        </div>
       )}
     </div>
   );

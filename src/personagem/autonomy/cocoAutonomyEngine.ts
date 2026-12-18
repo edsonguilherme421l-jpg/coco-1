@@ -150,6 +150,10 @@ export class CocoAutonomyEngine {
   private socialActivity: CocoAutonomySnapshot['socialActivity'] = 'none';
   private socialActivityUntilSec = -1;
 
+  // Interativos Fase 2B: mesa de desenho e noite de verdade.
+  private lastDrawingInviteAtSec = -100;
+  private nightMode = false;
+
   constructor(options: CocoAutonomyEngineOptions) {
     this.navMap = options.navigationMap;
     this.cognitiveAdvisor = options.cognitiveAdvisor;
@@ -209,6 +213,7 @@ export class CocoAutonomyEngine {
           ? this.socialActivity
           : 'none',
       robotFriendshipLevel: this.robotFriendshipLevel,
+      isNight: this.nightMode,
     };
   }
 
@@ -514,6 +519,98 @@ export class CocoAutonomyEngine {
     const thought = thoughts[Math.floor(this.rng() * thoughts.length)];
     this.emitEvent('robot_friendship', thought);
     return thought;
+  }
+
+  /**
+   * Noite de verdade (Fase 2B): o botão dia/noite avisa a autonomia.
+   * À noite ele descansa mais fácil, observa por mais tempo e prefere
+   * cantinhos aconchegantes (cabana/mesa). Não prende ele: de dia volta
+   * ao ritmo normal na hora.
+   */
+  public setNightMode(night: boolean): void {
+    this.nightMode = night;
+  }
+
+  public isNightMode(): boolean {
+    return this.nightMode;
+  }
+
+  /**
+   * Jogador tocou na mesa de desenho: convite pra ele ir desenhar.
+   * Convite, não ordem — descansando ou muito cansado, ele pede um
+   * minutinho; já desenhando, só avisa que tá no meio do desenho.
+   */
+  public inviteDrawAtTable(): { accepted: boolean; thought: string | null } {
+    if (this.elapsedSec - this.lastDrawingInviteAtSec < 6) {
+      return { accepted: false, thought: null };
+    }
+    this.lastDrawingInviteAtSec = this.elapsedSec;
+
+    const tableTarget = this.navMap.interestTargets.find(
+      (t) => t.id === 'mesa-de-desenho',
+    );
+    if (!tableTarget) return { accepted: false, thought: null };
+
+    if (
+      this.currentTarget?.id === 'mesa-de-desenho' &&
+      this.behaviorState === 'observing'
+    ) {
+      return {
+        accepted: true,
+        thought: 'Tô desenhando! Espera só eu assinar com a patinha. 🎨',
+      };
+    }
+    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
+      this.lookAtWorldPoint = { ...tableTarget.lookAtPoint };
+      return {
+        accepted: false,
+        thought: 'Quero desenhar sim... mas agora tô recarregando as patinhas. Daqui a pouco eu desenho. 🍃',
+      };
+    }
+
+    const dist = Math.hypot(
+      tableTarget.standPoint.x - this.x,
+      tableTarget.standPoint.z - this.z,
+    );
+    if (dist <= 1.1) {
+      this.behaviorState = 'observing';
+      this.stateTimer = 0;
+      this.stateDuration = 9 + this.rng() * 2;
+      this.speedNormalized = 0;
+      this.currentTarget = tableTarget;
+      this.currentRoute = [];
+      this.lookAtWorldPoint = { ...tableTarget.lookAtPoint };
+      this.currentActionText = tableTarget.observeActionText;
+      this.socialActivity = 'drawing';
+      this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+      this.emitEvent('drawing_at_table', tableTarget.thoughtHint);
+      return { accepted: true, thought: 'Boa ideia! Vou desenhar aqui na mesa. 🎨' };
+    }
+
+    const route = this.navMap.buildRoute(
+      { x: this.x, z: this.z },
+      tableTarget.standPoint,
+    );
+    if (route.length === 0) {
+      return {
+        accepted: false,
+        thought: 'Agora não consigo chegar na mesa... daqui a pouco eu tento.',
+      };
+    }
+    this.currentTarget = tableTarget;
+    this.currentRoute = route;
+    this.routeIndex = 0;
+    this.behaviorState = 'approaching_interest';
+    this.stateTimer = 0;
+    this.resumingPreviousDestination = false;
+    this.recoveryAttemptsForLeg = 0;
+    this.currentActionText = tableTarget.approachActionText;
+    this.resetAntiStuckCounters();
+    this.emitEvent('state_changed');
+    return {
+      accepted: true,
+      thought: 'Desenhar? Adoro! Tô indo pra mesa. 🎨',
+    };
   }
 
   public step(deltaSeconds: number): CocoAutonomySnapshot {
@@ -1046,7 +1143,9 @@ export class CocoAutonomyEngine {
     } else {
       shouldRest =
         this.energyPercent <= 34 * restPriority ||
-        (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72);
+        (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72) ||
+        // À noite o soninho bate mais cedo.
+        (this.nightMode && this.cyclesSinceRest >= 2 && this.energyPercent <= 68 && this.rng() < 0.65);
     }
 
     if (shouldRest) {
@@ -1092,6 +1191,10 @@ export class CocoAutonomyEngine {
     this.speedNormalized = 0;
     this.stateDuration =
       customDuration ?? (arrivedAtInterest ? 4.2 + this.rng() * 2.3 : 3.0 + this.rng() * 2.0);
+    if (this.nightMode) {
+      // Noite de verdade: ele fica mais tempo quietinho em cada cantinho.
+      this.stateDuration *= 1.45;
+    }
 
     if (arrivedAtInterest && this.currentTarget) {
       this.lastArrivedTargetId = this.currentTarget.id;
@@ -1113,6 +1216,13 @@ export class CocoAutonomyEngine {
         this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
         this.energyPercent = clamp(this.energyPercent + 3, 18, 100);
         this.emitEvent('jazz_listened', this.currentTarget.thoughtHint);
+      } else if (this.currentTarget.id === 'mesa-de-desenho') {
+        // Desenhar leva um tempinho: senta, risca, assina.
+        this.stateDuration = Math.max(this.stateDuration, 9 + this.rng() * 2);
+        this.socialActivity = 'drawing';
+        this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
+        this.energyPercent = clamp(this.energyPercent + 2, 18, 100);
+        this.emitEvent('drawing_at_table', this.currentTarget.thoughtHint);
       } else if (this.currentTarget.id === 'robo-companheiro') {
         this.stateDuration = Math.max(this.stateDuration, 5.5);
         this.socialActivity = 'robot';
@@ -1302,6 +1412,14 @@ export class CocoAutonomyEngine {
       }
       if (item.id === 'cantinho-do-jazz') {
         boost *= 1.15;
+      }
+      if (item.id === 'mesa-de-desenho') {
+        // Desenhar é descanso criativo: mais provável com energia média/baixa.
+        boost *= this.energyPercent <= 62 ? 1.5 : 1.05;
+      }
+      if (this.nightMode && (item.id === 'cabana-troncos' || item.id === 'mesa-de-desenho')) {
+        // À noite ele procura a lanterna da cabana e a mesa quietinha.
+        boost *= 1.7;
       }
       const w = item.weight * boost;
       totalWeight += w;

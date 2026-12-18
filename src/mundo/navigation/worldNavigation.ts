@@ -306,6 +306,8 @@ export class WorldNavigationMap {
       { id: 'quadro-de-campo', kind: 'prop', x: -5.5, z: -1.6, radius: 0.52 },
       // Gramofone do cantinho do jazz (Fase 2A)
       { id: 'cantinho-do-jazz', kind: 'prop', x: -4.6, z: 3.8, radius: 0.4 },
+      // Tronco-mesa de desenho perto do quadro (Fase 2B)
+      { id: 'mesa-de-desenho', kind: 'prop', x: -4.9, z: 0.7, radius: 0.36 },
     ];
 
     if (natureLayout) {
@@ -443,6 +445,22 @@ export class WorldNavigationMap {
         thoughtHint:
           'Esse quadro parece guardar mapas das trilhas e anotações de quem veio antes.',
         weight: 1.1,
+      },
+      {
+        id: 'mesa-de-desenho',
+        label: 'Mesa de Desenho',
+        zoneLabel: 'Clareira Oeste • Mesa de Desenho',
+        category: 'drawing',
+        standPoint: this.findNearestWalkableSpot(
+          { x: -4.1, z: 0.7 },
+          { x: -4.9, z: 0.7 },
+        ),
+        lookAtPoint: { x: -4.9, z: 0.7 },
+        arrivalRadius: 0.28,
+        observeActionText: 'Desenhando na mesa de desenho',
+        approachActionText: 'Indo desenhar na mesa perto do quadro',
+        thoughtHint: 'Vou desenhar o que eu descobri e assinar com a patinha. 🎨',
+        weight: 1.15,
       },
       {
         id: 'ponte-riacho',
