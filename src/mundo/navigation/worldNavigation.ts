@@ -66,6 +66,56 @@ export function isOnBridgeApproachApron(x: number, z: number): boolean {
 }
 
 /**
+ * Qual ponte está visível no mundo. A procedural (fallback enquanto o GLB
+ * carrega, ou se ele falhar) tem tabuleiro baixo; o modelo bridge.glb
+ * normalizado para span 8.6 tem topo bem mais alto e em degraus.
+ * A altura caminhável precisa acompanhar o modelo que está na tela,
+ * senão o Coco afunda nas tábuas (GLB) ou flutua sobre elas (fallback).
+ */
+export type BridgeSurfaceProfile = 'procedural' | 'glb';
+
+let activeBridgeSurfaceProfile: BridgeSurfaceProfile = 'procedural';
+
+export function setBridgeSurfaceProfile(profile: BridgeSurfaceProfile): void {
+  activeBridgeSurfaceProfile = profile;
+}
+
+export function getBridgeSurfaceProfile(): BridgeSurfaceProfile {
+  return activeBridgeSurfaceProfile;
+}
+
+/**
+ * Topo real das tábuas do bridge.glb já normalizado (span 8.6, pivô y=-0.34),
+ * medido dos vértices do modelo: platô central em 1.188, rampas laterais em
+ * degraus até a tábua da ponta em 0.202 (|lx| = 4.3). Pontos [|lx|, topoY].
+ */
+const GLB_BRIDGE_DECK_PROFILE: ReadonlyArray<readonly [number, number]> = [
+  [0, 1.188],
+  [2.398, 1.188],
+  [2.921, 0.953],
+  [2.971, 0.795],
+  [3.366, 0.714],
+  [3.416, 0.511],
+  [3.814, 0.419],
+  [3.864, 0.202],
+  [4.3, 0.202],
+];
+
+function getGlbBridgeDeckY(absLx: number): number {
+  const profile = GLB_BRIDGE_DECK_PROFILE;
+  if (absLx <= profile[0][0]) return profile[0][1];
+  for (let i = 1; i < profile.length; i++) {
+    const [x1, y1] = profile[i];
+    if (absLx <= x1) {
+      const [x0, y0] = profile[i - 1];
+      const t = x1 === x0 ? 0 : (absLx - x0) / (x1 - x0);
+      return lerp(y0, y1, t);
+    }
+  }
+  return profile[profile.length - 1][1];
+}
+
+/**
  * Altura caminhável do cenário: considera terreno, rampa/tabuleiro da ponte
  * e o topo suave da rocha musgosa inicial do Coco.
  */
@@ -74,10 +124,25 @@ export function getWalkableSurfaceY(x: number, z: number): number {
 
   // 1. Sobre a ponte do riacho (permite travessia seca acima da água)
   const { lx, lz } = worldToBridgeLocal(x, z);
-  if (Math.abs(lx) <= 4.4 && Math.abs(lz) <= 1.2) {
-    const endBlend = smoothstep01((Math.abs(lx) - 2.35) / (4.35 - 2.35));
+  const absLx = Math.abs(lx);
+  const absLz = Math.abs(lz);
+  if (activeBridgeSurfaceProfile === 'glb') {
+    // Tabuleiro do GLB: largura útil até |lz| ≈ 1.52 (guarda-corpo em 1.53+)
+    // e pontas em |lx| = 4.3, descendo suave até o terreno da cabeceira.
+    if (absLx <= 4.9 && absLz <= 1.75) {
+      let bridgeDeckY = getGlbBridgeDeckY(absLx);
+      if (absLx > 4.3) {
+        const approachBlend = smoothstep01((absLx - 4.3) / 0.55);
+        bridgeDeckY = lerp(bridgeDeckY, terrainY, approachBlend);
+      }
+      const sideBlend = 1 - smoothstep01((absLz - 1.28) / 0.44);
+      return lerp(terrainY, Math.max(terrainY, bridgeDeckY), sideBlend);
+    }
+  } else if (absLx <= 4.4 && absLz <= 1.2) {
+    // Ponte procedural de fallback: arco baixo (topo ≈ 0.54 no centro).
+    const endBlend = smoothstep01((absLx - 2.35) / (4.35 - 2.35));
     const bridgeDeckY = lerp(0.54, 0.12, endBlend);
-    const sideBlend = 1 - smoothstep01((Math.abs(lz) - 0.78) / 0.42);
+    const sideBlend = 1 - smoothstep01((absLz - 0.78) / 0.42);
     return lerp(terrainY, Math.max(terrainY, bridgeDeckY), sideBlend);
   }
 
@@ -1224,7 +1289,9 @@ export class WorldNavigationMap {
       Math.abs(bridgeLocal.lx) <= 4.15 && Math.abs(bridgeLocal.lz) <= 0.85;
 
     if (allowBridgeCrossing && onBridgeSpan) {
-      if (Math.abs(bridgeLocal.lx) <= 3.35) {
+      // Corredor central em todo o vão, inclusive nas pontas: sem isso o Coco
+      // podia derivar para a beirada/poste ao chegar na cabeceira.
+      if (Math.abs(bridgeLocal.lx) <= 4.15) {
         const clampedLz = clamp(bridgeLocal.lz, -0.62, 0.62);
         if (clampedLz !== bridgeLocal.lz) {
           const clampedWorld = bridgeLocalToWorld(bridgeLocal.lx, clampedLz);

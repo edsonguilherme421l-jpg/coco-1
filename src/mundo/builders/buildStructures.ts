@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { LowPolyPaletteMaterials } from '../materials/lowPolyMaterials';
 import { normalizeGlbModel } from '../assets/assetLoader';
 import { getRiverCenterX, getTerrainHeight } from '../terrain/terrainMath';
+import { setBridgeSurfaceProfile } from '../navigation/worldNavigation';
 
 export interface StructuresSystem {
   group: THREE.Group;
@@ -244,6 +245,10 @@ export function buildStructures(
   // -------------------------------------------------------
   // 2. PONTE DE MADEIRA SOBRE O RIACHO (Procedural / GLB)
   // -------------------------------------------------------
+  // Até o GLB carregar (ou se ele falhar), quem está na tela é a ponte
+  // procedural: a altura caminhável precisa ser a do arco baixo dela.
+  setBridgeSurfaceProfile('procedural');
+
   const bridgeGroup = new THREE.Group();
   bridgeGroup.name = 'PonteDoRiacho';
   const bridgeZ = 0.4;
@@ -342,6 +347,11 @@ export function buildStructures(
       glbBridgePivot.position.y = -0.34;
       bridgeGroup.add(glbBridgePivot);
 
+      // O tabuleiro do GLB é bem mais alto que o da procedural (topo 1.188
+      // no centro contra 0.54): avisa a navegação pra o Coco pisar em cima
+      // das tábuas em vez de afundar nelas.
+      setBridgeSurfaceProfile('glb');
+
       // Pilares submersos e cabeceiras de pedra conectando a ponte firmemente ao leito e às margens
       glbBridgeSupports = new THREE.Group();
       glbBridgeSupports.name = 'PilaresECabeceirasDaPonte';
@@ -360,7 +370,9 @@ export function buildStructures(
       const abutmentGeo = trackGeo(new THREE.BoxGeometry(1.1, 0.45, 3.2));
       for (const ax of [-3.95, 3.95]) {
         const abutment = new THREE.Mesh(abutmentGeo, materials.stone);
-        abutment.position.set(ax, -0.1, 0);
+        // Topo em -0.045, logo abaixo da face inferior da tábua da ponta
+        // (-0.032): a pedra apoia a cabeceira sem atravessar o piso.
+        abutment.position.set(ax, -0.27, 0);
         abutment.receiveShadow = true;
         abutment.castShadow = true;
         glbBridgeSupports.add(abutment);
@@ -398,6 +410,7 @@ export function buildStructures(
     },
     dispose: () => {
       geometriesToDispose.forEach((geo) => geo.dispose());
+      setBridgeSurfaceProfile('procedural');
     },
   };
 }

@@ -8,8 +8,11 @@
 import {
   COCO_BODY_RADIUS,
   WorldNavigationMap,
+  bridgeLocalToWorld,
+  getWalkableSurfaceY,
   isOnBridgeCorridor,
   isPointInWater,
+  setBridgeSurfaceProfile,
   worldToBridgeLocal,
 } from '../src/mundo/navigation/worldNavigation';
 import { CocoAutonomyEngine } from '../src/personagem/autonomy/cocoAutonomyEngine';
@@ -344,6 +347,58 @@ async function main(): Promise<void> {
       assert(maxDeckY >= 0.42, `altura no tabuleiro da ponte insuficiente (${maxDeckY.toFixed(2)})`);
       assert(waterViolations === 0, `invasões de margem/água detectadas: ${waterViolations}`);
       assert(sideSlips === 0, `escorregões laterais fora das tábuas da ponte: ${sideSlips}`);
+    });
+
+    await test('Ponte GLB: altura caminhável acompanha o topo real das tábuas (sem afundar na ponta)', () => {
+      const deckYAt = (lx: number, lz = 0): number => {
+        const p = bridgeLocalToWorld(lx, lz);
+        return getWalkableSurfaceY(p.x, p.z);
+      };
+
+      try {
+        // Fallback procedural: arco baixo, topo ≈ 0.54 no centro.
+        setBridgeSurfaceProfile('procedural');
+        assert(
+          Math.abs(deckYAt(0) - 0.54) < 0.05,
+          `procedural: centro esperado ≈0.54, obteve ${deckYAt(0).toFixed(3)}`,
+        );
+
+        // GLB normalizado (span 8.6, pivô -0.34): topo medido dos vértices.
+        setBridgeSurfaceProfile('glb');
+        const cases: Array<[number, number]> = [
+          [0, 1.188],
+          [2.398, 1.188],
+          [2.921, 0.953],
+          [3.366, 0.714],
+          [3.814, 0.419],
+          [4.3, 0.202],
+          [-3.814, 0.419],
+          [-4.3, 0.202],
+        ];
+        for (const [lx, expected] of cases) {
+          const y = deckYAt(lx);
+          assert(
+            Math.abs(y - expected) < 0.04,
+            `GLB: lx=${lx} esperado ≈${expected}, obteve ${y.toFixed(3)}`,
+          );
+        }
+
+        // Perto da beirada do tabuleiro (lz=1.0, guarda-corpo em 1.53)
+        // o Coco continua sobre as tábuas, sem afundar para o terreno.
+        assert(
+          deckYAt(0, 1.0) > 1.1,
+          `GLB: beirada do tabuleiro afundou (${deckYAt(0, 1.0).toFixed(3)})`,
+        );
+
+        // Saindo da ponta, desce suave até o terreno da cabeceira (≈0.12).
+        const approachY = deckYAt(4.85);
+        assert(
+          approachY > 0.05 && approachY < 0.22,
+          `GLB: cabeceira leste fora do esperado (${approachY.toFixed(3)})`,
+        );
+      } finally {
+        setBridgeSurfaceProfile('procedural');
+      }
     });
 
     await test('Etapa 3 — Destravamento: contorno sem oscilação, recuo/replanejamento em canto estreito e 5 seeds sem loops', () => {
