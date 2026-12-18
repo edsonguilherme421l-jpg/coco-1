@@ -569,6 +569,59 @@ export class CocoAutonomyEngine {
     };
   }
 
+  /**
+   * Pesquisa aleatória dele: ele mesmo escolheu um assunto e vai até o
+   * lugar observar de perto. Não é convite do jogador — é curiosidade
+   * própria, então só falha se não houver caminho.
+   */
+  public startResearchVisit(
+    targetId: string,
+    subjectTitle: string,
+  ): { accepted: boolean; thought: string | null } {
+    const target = this.navMap.interestTargets.find((t) => t.id === targetId);
+    if (!target) return { accepted: false, thought: null };
+    const dist = Math.hypot(
+      target.standPoint.x - this.x,
+      target.standPoint.z - this.z,
+    );
+    if (dist <= 1.2) {
+      this.behaviorState = 'observing';
+      this.stateTimer = 0;
+      this.stateDuration = 10 + this.rng() * 3;
+      this.speedNormalized = 0;
+      this.currentTarget = target;
+      this.currentRoute = [];
+      this.lookAtWorldPoint = { ...target.lookAtPoint };
+      this.currentActionText = `Pesquisando: ${subjectTitle}`;
+      this.emitEvent('state_changed');
+      return {
+        accepted: true,
+        thought: `Tive uma ideia de pesquisa: ${subjectTitle}! Já tô aqui observando. 🔎`,
+      };
+    }
+    const route = this.navMap.buildRoute(
+      { x: this.x, z: this.z },
+      target.standPoint,
+    );
+    if (route.length === 0) return { accepted: false, thought: null };
+    this.currentTarget = target;
+    this.currentRoute = route;
+    this.routeIndex = 0;
+    this.behaviorState = 'approaching_interest';
+    this.stateTimer = 0;
+    this.resumingPreviousDestination = false;
+    this.recoveryAttemptsForLeg = 0;
+    this.lookAtWorldPoint = { ...target.lookAtPoint };
+    this.currentActionText = `Indo pesquisar: ${subjectTitle}`;
+    this.curiosityPercent = clamp(this.curiosityPercent + 5, 25, 100);
+    this.resetAntiStuckCounters();
+    this.emitEvent('state_changed');
+    return {
+      accepted: true,
+      thought: `Tive uma ideia de pesquisa: ${subjectTitle}! Vou lá ver de perto. 🔎`,
+    };
+  }
+
   public step(deltaSeconds: number): CocoAutonomySnapshot {
     const dt = clamp(deltaSeconds, 0, 0.08);
     if (dt <= 0) {
