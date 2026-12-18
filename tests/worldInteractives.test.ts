@@ -99,7 +99,7 @@ async function main(): Promise<void> {
     const engine = new CocoAutonomyEngine({
       navigationMap: new WorldNavigationMap(),
       seed: 42,
-      initialVitals: { curiosityPercent: 90, energyPercent: 80, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
     // Deixa ele entrar em atividade.
     for (let i = 0; i < 60; i++) engine.step(0.05);

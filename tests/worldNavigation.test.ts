@@ -408,7 +408,7 @@ async function main(): Promise<void> {
         navigationMap: nav,
         seed: 77,
         initialPosition: { x: -4.3, z: -2.4, headingRad: 1.1 },
-        initialVitals: { curiosityPercent: 80, energyPercent: 90, attentionPercent: 80 },
+        initialVitals: { curiosityPercent: 80, attentionPercent: 80 },
         onMilestoneEvent: (ev) => {
           if (ev.type === 'obstacle_rerouted') cornerReroutes += 1;
         },

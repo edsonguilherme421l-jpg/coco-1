@@ -11,7 +11,6 @@ const VALID_INTENTION_TYPES: readonly CognitiveIntentionType[] = [
   'investigate_target',
   'explore_novelty',
   'observe_focus',
-  'rest_and_reflect',
   'revisit_interest',
   'seek_connection',
 ];
@@ -34,7 +33,6 @@ const VALID_EXPERIENCE_TYPES: readonly string[] = [
   'conversation',
   'play',
   'creation',
-  'rest',
   'scare',
   'success',
   'failure',
@@ -573,7 +571,7 @@ export function sanitizeCentralReasoningResponse(
       const zoneHint = cleanText(it.zoneHint, 80);
 
       let targetId: string | null = null;
-      if (type !== 'rest_and_reflect' && type !== 'observe_focus') {
+      if (type !== 'observe_focus') {
         targetId = sanitizeTargetId(
           it.targetId,
           `${topicHint} ${summary}`,

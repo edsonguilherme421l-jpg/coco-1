@@ -432,14 +432,45 @@ export function WorldCanvas3D({
       });
     };
 
+    // Pensamento leve formal acompanha a ação; a fala continua no balão.
+    const recordLight = (
+      kind: 'called' | 'invite' | 'plant' | 'river' | 'lantern' | 'jazz' | 'robot' | 'moment',
+      label?: string,
+    ) => {
+      if (!cognitiveEngine || !autonomyEngine) return;
+      const snap = autonomyEngine.getSnapshot();
+      cognitiveEngine.recordLightThought(
+        {
+          kind,
+          label: label ?? snap.currentTargetLabel ?? undefined,
+          zoneLabel: snap.zoneLabel,
+          behaviorState: snap.behaviorState,
+          curiosityPercent: snap.vitals.curiosityPercent,
+        },
+        { force: true },
+      );
+    };
+
     const noticeInteraction = (
       point: THREE.Vector3,
       kind: 'plant' | 'river' | 'lantern',
     ) => {
       if (!autonomyEngine) return;
-      syncThought(
-        autonomyEngine.noticeWorldInteraction({ x: point.x, z: point.z }, kind),
+      const thought = autonomyEngine.noticeWorldInteraction(
+        { x: point.x, z: point.z },
+        kind,
       );
+      if (thought) {
+        recordLight(
+          kind,
+          kind === 'plant'
+            ? 'uma plantinha do bosque'
+            : kind === 'river'
+              ? 'a margem do riacho'
+              : 'a lanterna da cabana',
+        );
+      }
+      syncThought(thought);
     };
 
 
@@ -488,7 +519,10 @@ export function WorldCanvas3D({
         inviteMarkerHideAtMs = performance.now() + (result.thought ? 1600 : 0);
         if (!result.thought) interactiveEffects.hideInviteMarker();
       }
-      if (result.thought) syncThought(result.thought);
+      if (result.thought) {
+        recordLight(result.accepted ? 'invite' : 'moment', label);
+        syncThought(result.thought);
+      }
       return result;
     };
 
@@ -497,7 +531,7 @@ export function WorldCanvas3D({
       playRobotBeeps(liveStateRef.current.audioEnabled, robotRepertoireVariant);
       interactiveEffects.spawnSparkles(new THREE.Vector3(-3.8, 1.5, -1.8));
       if (robotActions.length > 1) {
-        // Repertório: acena, dança um pouquinho e volta ao descanso.
+        // Repertório: acena, dança um pouquinho e volta à pose inicial.
         const waveIdx = Math.min(1, robotActions.length - 1);
         const danceIdx = Math.min(2, robotActions.length - 1);
         const sequence = [waveIdx, danceIdx, 0];
@@ -525,12 +559,12 @@ export function WorldCanvas3D({
         const pos = jazzCorner.getWorldPosition(new THREE.Vector3());
         interactiveEffects.spawnMusicNotes(pos);
         if (autonomyEngine) {
-          syncThought(
-            autonomyEngine.noticeJazzCorner(
-              { x: JAZZ_CORNER_POSITION.x, z: JAZZ_CORNER_POSITION.z },
-              true,
-            ),
+          const thought = autonomyEngine.noticeJazzCorner(
+            { x: JAZZ_CORNER_POSITION.x, z: JAZZ_CORNER_POSITION.z },
+            true,
           );
+          if (thought) recordLight('jazz', 'o cantinho do jazz');
+          syncThought(thought);
         }
       } else {
         jazzPlayer.stop();
@@ -556,6 +590,7 @@ export function WorldCanvas3D({
       });
       if (result.thought) {
         playCocoCall(liveStateRef.current.audioEnabled);
+        if (result.accepted) recordLight('called');
         syncThought(result.thought);
       }
     };
@@ -626,9 +661,9 @@ export function WorldCanvas3D({
       if (hit.name === 'RoboCompanheiroGlb') {
         playRobotRepertoire();
         if (autonomyEngine) {
-          syncThought(
-            autonomyEngine.noticeRobotInteraction({ x: -3.8, z: -1.8 }),
-          );
+          const thought = autonomyEngine.noticeRobotInteraction({ x: -3.8, z: -1.8 });
+          if (thought) recordLight('robot', 'o Robô da Clareira');
+          syncThought(thought);
         }
         return;
       }
@@ -776,11 +811,9 @@ export function WorldCanvas3D({
         if (cognitiveEngine) {
           void cognitiveEngine.tick(worldDelta, {
             behaviorState: cocoPose.behaviorState,
-            isResting: cocoPose.behaviorState === 'resting',
             zoneLabel: cocoPose.zoneLabel,
             currentTargetId: cocoPose.currentTargetId,
             currentTargetLabel: cocoPose.currentTargetLabel,
-            energyPercent: cocoPose.vitals.energyPercent,
             curiosityPercent: cocoPose.vitals.curiosityPercent,
             attentionPercent: cocoPose.vitals.attentionPercent,
           });
@@ -1063,7 +1096,6 @@ export function WorldCanvas3D({
         initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
         initialVitals: {
           curiosityPercent: explorer.vitals.curiosityPercent,
-          energyPercent: explorer.vitals.energyPercent,
           attentionPercent: explorer.vitals.attentionPercent,
         },
         onMilestoneEvent: (_event, resolvedThought) => {
@@ -1186,7 +1218,10 @@ export function WorldCanvas3D({
         robotInteract: () => {
           playRobotRepertoire();
           const thought = autonomyEngine?.noticeRobotInteraction({ x: -3.8, z: -1.8 }) ?? null;
-          if (thought) syncThought(thought);
+          if (thought) {
+            recordLight('robot', 'o Robô da Clareira');
+            syncThought(thought);
+          }
           return thought;
         },
         robotScreenPos: () => ({
@@ -1328,7 +1363,7 @@ export function WorldCanvas3D({
             </span>
             <span className="text-outline-variant">•</span>
             <span className="text-primary font-medium">
-              Energia {explorer.vitals.energyPercent}%
+              Atenção {explorer.vitals.attentionPercent}%
             </span>
           </div>
         </>

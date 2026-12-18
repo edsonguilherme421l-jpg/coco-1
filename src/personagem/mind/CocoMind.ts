@@ -74,12 +74,10 @@ export const INITIAL_COCO_PERSONALITY: CocoPersonality = {
 
 /** Estado emocional/necessidades inicial. */
 export const INITIAL_COCO_EMOTIONAL: CocoEmotionalState = {
-  energy: 70,
   currentInterest: 50,
   confidence: 55,
   fear: 15,
   desireToPlay: 45,
-  restNeed: 25,
   socialNeed: 35,
 };
 
@@ -339,13 +337,11 @@ export class CocoMind {
     return { ...e };
   }
 
-  /** Espelha energia vinda do motor de autonomia (não substitui o motor). */
-  public syncFromEngineVitals(vitals: {
-    energyPercent: number;
+  /** Recebe vitais do motor de autonomia (curiosidade/atenção; sem sistema de energia). */
+  public syncFromEngineVitals(_vitals: {
     curiosityPercent: number;
     attentionPercent: number;
   }): void {
-    this.state.emotional.energy = clampTrait(norm(vitals.energyPercent, this.state.emotional.energy));
     this.touch();
   }
 
@@ -359,7 +355,6 @@ export class CocoMind {
     const e = this.state.emotional;
 
     // necessidades sobem devagar; emoções transitórias decaem; interesse volta à base.
-    e.restNeed = clampTrait(e.restNeed + dt * 0.35);
     e.socialNeed = clampTrait(e.socialNeed + dt * 0.12);
     e.fear = clampTrait(e.fear - dt * 0.8);
     e.currentInterest = clampTrait(e.currentInterest + (50 - e.currentInterest) * Math.min(1, dt * 0.04));
@@ -1263,15 +1258,6 @@ export class CocoMind {
           },
         });
       }
-      case 'resting_started': {
-        return this.recordExperience({
-          type: 'rest',
-          description: 'Coco descansou em um cantinho tranquilo',
-          location: event.zoneLabel,
-          intensity: 40,
-          importance: 35,
-        });
-      }
       case 'obstacle_rerouted': {
         return this.recordExperience({
           type: 'failure',
@@ -1329,7 +1315,6 @@ export class CocoMind {
           interestTopic: 'Jazz na clareira',
           effectOnMentalState: {
             emotional: {
-              restNeed: clampTrait(this.state.emotional.restNeed - 3),
               desireToPlay: clampTrait(this.state.emotional.desireToPlay + 2),
             },
           },
@@ -1344,7 +1329,6 @@ export class CocoMind {
   /** Espelha vitais do motor (chamado pelo motor se integrado; não substitui). */
   public syncAutonomyVitals(event: CocoAutonomyEvent): void {
     this.syncFromEngineVitals({
-      energyPercent: event.vitals.energyPercent,
       curiosityPercent: event.vitals.curiosityPercent,
       attentionPercent: event.vitals.attentionPercent,
     });
@@ -1365,9 +1349,6 @@ export class CocoMind {
     const bias = (trait: CocoPersonalityTrait, baseline: number, extra = 0): number =>
       round(1 + clamp(((p[trait] - baseline) / 100) * BIAS_GAIN + extra, -BIAS_CLAMP, BIAS_CLAMP));
 
-    const restExtra = clamp(((e.restNeed - EMOTIONAL_DEFAULTS.restNeed) / 100) * BIAS_GAIN, -BIAS_CLAMP, BIAS_CLAMP);
-    const restEnergyExtra = clamp(((EMOTIONAL_DEFAULTS.energy - e.energy) / 100) * BIAS_GAIN, -BIAS_CLAMP, BIAS_CLAMP);
-
     const interestBias = round(
       1 +
         clamp(
@@ -1386,20 +1367,16 @@ export class CocoMind {
 
     return {
       interestBias,
-      restPriority: round(1 + clamp(restExtra + restEnergyExtra, -BIAS_CLAMP, BIAS_CLAMP)),
       playBias: bias('playfulness', INITIAL_COCO_PERSONALITY.playfulness, ((e.desireToPlay - EMOTIONAL_DEFAULTS.desireToPlay) / 100) * BIAS_GAIN * 0.5),
       socialSeek: bias('sociability', INITIAL_COCO_PERSONALITY.sociability, ((e.socialNeed - EMOTIONAL_DEFAULTS.socialNeed) / 100) * BIAS_GAIN * 0.5),
       persistenceBias: bias('persistence', INITIAL_COCO_PERSONALITY.persistence),
       cautionBias: bias('caution', INITIAL_COCO_PERSONALITY.caution, ((e.fear - EMOTIONAL_DEFAULTS.fear) / 100) * BIAS_GAIN * 0.5),
       courage: round(p.courage),
       creativityBias: bias('creativity', INITIAL_COCO_PERSONALITY.creativity),
-      energyLevel: round(e.energy),
       curiosityLevel: round(p.curiosity),
       fearLevel: round(e.fear),
-      restNeed: round(e.restNeed),
       activeInterest,
       activeGoal: activeGoal ? { ...activeGoal } : null,
-      suggestsRest: e.energy < 25 || e.restNeed > 75,
     };
   }
 
@@ -1443,11 +1420,9 @@ export class CocoMind {
       case 'scare':
         e.fear = clampTrait(e.fear + 25 * w);
         e.confidence = clampTrait(e.confidence - 8 * w);
-        e.restNeed = clampTrait(e.restNeed + 4 * w);
         break;
       case 'rest':
-        e.energy = clampTrait(e.energy + 12 * w);
-        e.restNeed = clampTrait(e.restNeed - 18 * w);
+        // Experiência histórica de pausa tranquila: só acalma, sem energia.
         e.fear = clampTrait(e.fear - 4 * w);
         break;
       case 'discovery':
@@ -1457,7 +1432,6 @@ export class CocoMind {
       case 'exploration':
         e.confidence = clampTrait(e.confidence + 3 * w);
         e.currentInterest = clampTrait(e.currentInterest + 3 * w);
-        e.energy = clampTrait(e.energy - 2 * w);
         break;
       case 'investigation':
         e.currentInterest = clampTrait(e.currentInterest + 3 * w);
@@ -1469,7 +1443,6 @@ export class CocoMind {
         break;
       case 'play':
         e.desireToPlay = clampTrait(e.desireToPlay - 6 * w);
-        e.energy = clampTrait(e.energy - 2 * w);
         break;
       case 'success':
         e.confidence = clampTrait(e.confidence + 5 * w);

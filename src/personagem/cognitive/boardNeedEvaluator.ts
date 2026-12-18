@@ -56,9 +56,8 @@ export function evaluateDiscoveryBoardNeed(input: {
   }
 
   const { emotional, personality, interests } = mindState;
-  const tired = emotional.energy < 28 || emotional.restNeed > 76;
   const fearful = emotional.fear > 58 && personality.caution >= personality.courage;
-  if (tired || fearful) return null;
+  if (fearful) return null;
 
   const notes = interests.researchNotes ?? [];
   const pausedInvs = interests.investigations.filter((inv) => inv.status === 'paused');
@@ -132,7 +131,6 @@ export function evaluateDiscoveryBoardNeed(input: {
 
   if (
     (pausedInv || dormantNote) &&
-    emotional.energy >= 45 &&
     cyclesSinceVisit >= 2 &&
     (digestChanged || Boolean(pausedInv)) &&
     currentTargetId !== 'quadro-de-campo'
@@ -145,7 +143,7 @@ export function evaluateDiscoveryBoardNeed(input: {
       topic,
       priority: 77,
       summary: `Retomar estudo interrompido no Quadro: ${topic}`,
-      thoughtText: `Agora que recuperei o fôlego, vou ao Quadro de Descobertas retomar o estudo sobre "${topic}".`,
+      thoughtText: `Vou ao Quadro de Descobertas retomar o estudo sobre "${topic}" com olhar novo.`,
       digest,
     };
   }

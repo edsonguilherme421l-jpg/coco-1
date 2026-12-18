@@ -282,7 +282,7 @@ const DEFAULT_PERSONALITY: CocoPersonality = {
   curiosity: 58, courage: 48, caution: 52, playfulness: 55, persistence: 52, sociability: 55, creativity: 54,
 };
 const DEFAULT_EMOTIONAL: CocoEmotionalState = {
-  energy: 70, currentInterest: 50, confidence: 55, fear: 15, desireToPlay: 45, restNeed: 25, socialNeed: 35,
+  currentInterest: 50, confidence: 55, fear: 15, desireToPlay: 45, socialNeed: 35,
 };
 
 function sanitizeEmotional(raw: Partial<CocoEmotionalState> | null | undefined, fallback: CocoEmotionalState): CocoEmotionalState {

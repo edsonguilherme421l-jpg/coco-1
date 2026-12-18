@@ -55,37 +55,29 @@ export type CocoPersonality = Record<CocoPersonalityTrait, number>;
 // ----------------------------------------------------------------------------
 
 export type CocoEmotionKey =
-  | 'energy' // Energia
   | 'currentInterest' // Interesse atual
   | 'confidence' // Confiança (momentânea; não é a mesma coisa que Coragem)
   | 'fear' // Medo (momentâneo; não é a mesma coisa que Cautela)
   | 'desireToPlay' // Vontade de brincar
-  | 'restNeed' // Necessidade de descanso
   | 'socialNeed'; // Necessidade de interação social
 
 export const COCO_EMOTION_KEYS: readonly CocoEmotionKey[] = [
-  'energy',
   'currentInterest',
   'confidence',
   'fear',
   'desireToPlay',
-  'restNeed',
   'socialNeed',
 ];
 
 export const COCO_EMOTION_LABELS: Record<CocoEmotionKey, string> = {
-  energy: 'Energia',
   currentInterest: 'Interesse atual',
   confidence: 'Confiança',
   fear: 'Medo',
   desireToPlay: 'Vontade de brincar',
-  restNeed: 'Necessidade de descanso',
   socialNeed: 'Necessidade de interação social',
 };
 
 export interface CocoEmotionalState {
-  /** Energia física/vital disponível. */
-  energy: number;
   /** Nível de interesse atual (intensidade do foco), não a lista de interesses. */
   currentInterest: number;
   /** Confiança momentânea (≠ traço Coragem). */
@@ -94,8 +86,6 @@ export interface CocoEmotionalState {
   fear: number;
   /** Vontade de brincar no momento. */
   desireToPlay: number;
-  /** Necessidade de descanso no momento. */
-  restNeed: number;
   /** Necessidade de interação social no momento. */
   socialNeed: number;
 }
@@ -527,8 +517,6 @@ export interface CocoMindState {
 export interface CocoAutonomyInfluence {
   /** >1: Coco curioso/interessado demonstra maior interesse em marcos desconhecidos. */
   interestBias: number;
-  /** >1: Coco cansado / com necessidade de descanso prioriza descanso. */
-  restPriority: number;
   /** >1: Coco brincalhão procura atividades recreativas. */
   playBias: number;
   /** >1: Coco social procura interação. */
@@ -541,18 +529,12 @@ export interface CocoAutonomyInfluence {
   courage: number;
   /** Informativo. */
   creativityBias: number;
-  /** Energia atual 0..100. */
-  energyLevel: number;
   /** Curiosidade (traço) 0..100. */
   curiosityLevel: number;
   /** Medo momentâneo 0..100. */
   fearLevel: number;
-  /** Necessidade de descanso 0..100. */
-  restNeed: number;
   /** Interesse atualmente em foco, se houver. */
   activeInterest: CocoInterest | null;
   /** Objetivo ativo de maior prioridade, se houver. */
   activeGoal: CocoGoal | null;
-  /** true quando energia baixa e/ou necessidade de descanso alta. */
-  suggestsRest: boolean;
 }

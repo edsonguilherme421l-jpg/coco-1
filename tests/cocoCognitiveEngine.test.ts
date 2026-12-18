@@ -160,7 +160,7 @@ async function main(): Promise<void> {
     assert(repo.getState().nodes.length > initialNodesCount, 'grafo de memória recebeu novos nós de conhecimento/descoberta');
   });
 
-  await test('agendador contínuo: não roda raciocínio a cada frame, respeita intervalos e pensa durante descanso', async () => {
+  await test('agendador contínuo: não roda raciocínio a cada frame, respeita intervalos e pensa durante observação', async () => {
     const mind = new CocoMind();
     let reasonCalls = 0;
     const spyPort: CocoCentralIntelligencePort = {
@@ -181,28 +181,28 @@ async function main(): Promise<void> {
 
     // Vários frames pequenos (1s total) -> nenhum raciocínio pesado por frame
     for (let i = 0; i < 60; i++) {
-      const pending = cog.tick(0.016, { behaviorState: 'exploring', isResting: false });
+      const pending = cog.tick(0.016, { behaviorState: 'exploring' });
       if (pending) await pending;
     }
     assertEq(reasonCalls, 0, 'nenhum ciclo pesado executado durante 0.96s de frames curtos');
 
-    // Atinge ciclo leve enquanto está descansando (sem interação do jogador)
+    // Atinge ciclo leve observando (sem interação do jogador)
     for (let i = 0; i < 70; i++) {
-      const pending = cog.tick(0.05, { behaviorState: 'resting', isResting: true, playerSilentSeconds: 20 });
+      const pending = cog.tick(0.05, { behaviorState: 'observing', playerSilentSeconds: 20 });
       if (pending) await pending;
     }
-    assertEq(reasonCalls, 1, 'dispara pensamento leve mesmo descansando e sem interação');
+    assertEq(reasonCalls, 1, 'dispara pensamento leve mesmo observando e sem interação');
     assertEq(cog.getLastCycleResult()?.kind, 'light', 'primeiro ciclo agendado é light');
 
-    // Continua descansando até completar intervalo profundo (10s totais)
+    // Continua observando até completar intervalo profundo (10s totais)
     for (let i = 0; i < 120; i++) {
-      const pending = cog.tick(0.05, { behaviorState: 'resting', isResting: true, playerSilentSeconds: 26 });
+      const pending = cog.tick(0.05, { behaviorState: 'observing', playerSilentSeconds: 26 });
       if (pending) await pending;
     }
     assert(reasonCalls >= 2, 'dispara reflexão profunda no intervalo maior');
     assert(
       cog.getRecentThoughts().some((t) => t.cycleKind === 'deep'),
-      'reflexão profunda registrada durante descanso/inatividade',
+      'reflexão profunda registrada durante observação/inatividade',
     );
   });
 
@@ -252,7 +252,9 @@ async function main(): Promise<void> {
     const second = await staticCog.runCycle({ kind: 'light' });
     assertEq(first.skippedReason, undefined, 'primeiro pensamento é aceito');
     assertEq(second.skippedReason, 'cooldown_or_duplicate', 'pensamento idêntico consecutivo é evitado');
-    assertEq(staticCog.getRecentThoughts().length, 1, 'não duplica histórico de pensamentos');
+    const texts = staticCog.getRecentThoughts().map((t) => t.text);
+    assertEq(texts.filter((t) => t === 'Mesmo pensamento repetido.').length, 1, 'não duplica o mesmo texto');
+    assert(texts.length >= 2 && texts[0] !== 'Mesmo pensamento repetido.', 'ciclo duplicado gera pensamento leve do momento');
   });
 
   await test('bloqueio de concorrência: impede ciclos cognitivos simultâneos com porta assíncrona lenta', async () => {
@@ -386,8 +388,7 @@ async function main(): Promise<void> {
       const snap = engine.step(0.05);
       const pending = cog.tick(0.05, {
         behaviorState: snap.behaviorState,
-        isResting: snap.behaviorState === 'resting',
-        zoneLabel: snap.zoneLabel,
+                zoneLabel: snap.zoneLabel,
       });
       if (pending) await pending;
       assert(Number.isFinite(snap.x) && Number.isFinite(snap.z), 'posição física válida');

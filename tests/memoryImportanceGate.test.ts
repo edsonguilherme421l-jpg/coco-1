@@ -137,9 +137,9 @@ async function main(): Promise<void> {
     assert(question.criteria.isMeaningfulQuestion, 'critério de pergunta investigável ativo');
   });
 
-  await test('CocoCognitiveEngine mantém descanso/caminhada/pensamentos vivos sem criar nós no grafo', async () => {
+  await test('CocoCognitiveEngine mantém cautela/caminhada/pensamentos vivos sem criar nós no grafo', async () => {
     const mind = new CocoMind({
-      initialEmotional: { energy: 14, restNeed: 90 },
+      initialEmotional: { fear: 90 },
     });
     const repo = new InMemoryGraphRepository();
     const initialNodes = repo.getState().nodes.length;
@@ -151,14 +151,14 @@ async function main(): Promise<void> {
       deepCycleIntervalSec: 5,
     });
 
-    // Descanso iniciado + obstáculo + chegada casual sem investigação ativa
+    // Cautela + obstáculo + chegada casual sem investigação ativa
     cog.perceiveAutonomyEvent({
-      type: 'resting_started',
+      type: 'state_changed',
       timestampMs: 1000,
-      behaviorState: 'resting',
+      behaviorState: 'observing',
       zoneLabel: 'Clareira Central',
       position: { x: 0, z: 0 },
-      vitals: { curiosityPercent: 50, energyPercent: 14, attentionPercent: 45 },
+      vitals: { curiosityPercent: 50, attentionPercent: 45 },
       targetId: null,
       targetLabel: null,
     });
@@ -170,7 +170,7 @@ async function main(): Promise<void> {
       behaviorState: 'exploring',
       zoneLabel: 'Margem do Riacho',
       position: { x: 1, z: 2 },
-      vitals: { curiosityPercent: 55, energyPercent: 70, attentionPercent: 55 },
+      vitals: { curiosityPercent: 55, attentionPercent: 55 },
       targetId: null,
       targetLabel: null,
     });
@@ -182,7 +182,7 @@ async function main(): Promise<void> {
       behaviorState: 'observing',
       zoneLabel: 'Travessia da Ponte de Madeira',
       position: { x: 1.2, z: 0.4 },
-      vitals: { curiosityPercent: 60, energyPercent: 72, attentionPercent: 65 },
+      vitals: { curiosityPercent: 60, attentionPercent: 65 },
       targetId: 'ponte-riacho',
       targetLabel: 'Ponte do Riacho',
       defaultThoughtQuote: 'Olhei a madeira antiga da ponte durante o passeio.',
@@ -192,10 +192,10 @@ async function main(): Promise<void> {
     assertEq(
       repo.getState().nodes.length,
       initialNodes,
-      'eventos rotineiros e pensamentos de descanso não criaram nós permanentes no grafo',
+      'eventos rotineiros e pensamentos de cautela não criaram nós permanentes no grafo',
     );
     assert(cog.getRecentThoughts().length >= 2, 'Coco continua pensando normalmente durante os ciclos');
-    assert(cog.getOperationalHistory().length >= 3, 'atividades operacionais ficam registradas em seu histórico próprio');
+    assert(cog.getOperationalHistory().length >= 2, 'atividades operacionais ficam registradas em seu histórico próprio');
   });
 
   await test('porta externa não consegue inserir memória rotineira, mas descoberta real e chegada investigativa entram', async () => {
@@ -269,7 +269,7 @@ async function main(): Promise<void> {
       behaviorState: 'observing',
       zoneLabel: 'Varanda da Cabana',
       position: { x: -6.5, z: -4.8 },
-      vitals: { curiosityPercent: 80, energyPercent: 82, attentionPercent: 85 },
+      vitals: { curiosityPercent: 80, attentionPercent: 85 },
       targetId: 'cabana-troncos',
       targetLabel: 'Lanterna da Cabana',
       defaultThoughtQuote: 'A chama responde diretamente à abertura lateral do vidro.',
@@ -321,15 +321,12 @@ async function main(): Promise<void> {
     mind.setPersistence(persistence);
     await persistence.ready;
 
-    const restExp = mind.ingestAutonomyEvent({
-      type: 'resting_started',
-      timestampMs: 100,
-      behaviorState: 'resting',
-      zoneLabel: 'Clareira',
-      position: { x: 0, z: 0 },
-      vitals: { curiosityPercent: 40, energyPercent: 18, attentionPercent: 40 },
-      targetId: null,
-      targetLabel: null,
+    // Experiência histórica de pausa (save antigo) continua filtrada.
+    const restExp = mind.recordExperience({
+      type: 'rest',
+      description: 'Coco descansou em um cantinho tranquilo',
+      intensity: 40,
+      importance: 35,
     });
     const rerouteExp = mind.ingestAutonomyEvent({
       type: 'obstacle_rerouted',
@@ -337,7 +334,7 @@ async function main(): Promise<void> {
       behaviorState: 'exploring',
       zoneLabel: 'Trilha',
       position: { x: 2, z: 2 },
-      vitals: { curiosityPercent: 50, energyPercent: 70, attentionPercent: 50 },
+      vitals: { curiosityPercent: 50, attentionPercent: 50 },
       targetId: null,
       targetLabel: null,
     });
@@ -347,7 +344,7 @@ async function main(): Promise<void> {
       behaviorState: 'observing',
       zoneLabel: 'Bosque',
       position: { x: 3, z: 3 },
-      vitals: { curiosityPercent: 60, energyPercent: 70, attentionPercent: 60 },
+      vitals: { curiosityPercent: 60, attentionPercent: 60 },
       targetId: 'arvore-central',
       targetLabel: 'Árvore Central',
     });

@@ -26,21 +26,6 @@ export function WorldFooterBar() {
         </div>
 
         <div className="flex items-center gap-space-md">
-          <div className="flex items-center gap-1.5">
-            <span className="font-label-sm text-[11px] text-on-surface-variant">
-              Energia
-            </span>
-            <div className="w-20 h-2 rounded-full bg-surface-container-highest overflow-hidden">
-              <div
-                className="h-full bg-primary rounded-full transition-all duration-500"
-                style={{ width: `${explorer.vitals.energyPercent}%` }}
-              />
-            </div>
-            <span className="font-label-sm text-[11px] text-on-surface font-semibold">
-              {explorer.vitals.energyPercent}%
-            </span>
-          </div>
-
           <div className="hidden md:flex items-center gap-1.5">
             <span className="font-label-sm text-[11px] text-on-surface-variant">
               Atenção

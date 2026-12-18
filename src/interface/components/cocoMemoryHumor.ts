@@ -147,7 +147,7 @@ export function buildCocoMemoryCommentary(params: {
     return {
       stats,
       moodLabel: 'Tesouro guardado',
-      quip: `Brilha mais que minha curiosidade depois de descansar (${importancePercent}% de valor). Guardo como relíquia oficial de explorador.`,
+      quip: `Brilha mais que minha curiosidade depois de um bom passeio (${importancePercent}% de valor). Guardo como relíquia oficial de explorador.`,
     };
   }
 

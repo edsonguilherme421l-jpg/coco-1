@@ -278,7 +278,6 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
           currentAction: payload.currentActionText,
           vitals: {
             curiosityPercent: payload.vitals.curiosityPercent,
-            energyPercent: payload.vitals.energyPercent,
             attentionPercent: payload.vitals.attentionPercent,
           },
         },
