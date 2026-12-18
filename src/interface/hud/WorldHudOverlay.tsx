@@ -110,7 +110,7 @@ export function WorldHudOverlay() {
               </span>
               <span>·</span>
               <span className="text-primary">
-                Energia {explorer.vitals.energyPercent}%
+                Atenção {explorer.vitals.attentionPercent}%
               </span>
             </div>
           </div>

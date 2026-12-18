@@ -150,12 +150,10 @@ export interface PendingCognitiveTrigger {
 
 export interface CognitiveWorldContext {
   behaviorState?: CocoBehaviorState | string;
-  isResting?: boolean;
   zoneLabel?: string;
   currentTargetId?: string | null;
   currentTargetLabel?: string | null;
   playerSilentSeconds?: number;
-  energyPercent?: number;
   curiosityPercent?: number;
   attentionPercent?: number;
 }
@@ -164,7 +162,6 @@ export type CognitiveIntentionType =
   | 'investigate_target'
   | 'explore_novelty'
   | 'observe_focus'
-  | 'rest_and_reflect'
   | 'revisit_interest'
   | 'seek_connection';
 
@@ -201,7 +198,6 @@ export interface CognitiveAutonomyGuidance {
   preferInterestVisit: boolean;
   preferExploreUnknown: boolean;
   preferObserve: boolean;
-  preferRest: boolean;
   allowRevisit?: boolean;
 }
 
@@ -286,6 +282,7 @@ export interface CognitiveEngineSnapshot {
   evolutionHistory?: MemoryEvolutionEvent[];
   operationalHistory?: OperationalActivityEntry[];
   boardTracker?: DiscoveryBoardTrackerState;
+  lightThoughtSequence?: number;
 }
 
 export interface CognitiveAutonomyBridge {
@@ -310,6 +307,7 @@ export interface CentralReasoningRequest {
   blockedGoalCounts?: Record<string, number>;
   blockedTargetCounts?: Record<string, number>;
   boardTracker?: DiscoveryBoardTrackerState;
+  lightThoughtSequence?: number;
 }
 
 export interface CentralReasoningResponse {

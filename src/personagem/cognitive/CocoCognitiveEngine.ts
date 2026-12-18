@@ -27,6 +27,7 @@ import {
   scoreTextMatch,
 } from './conversationHelpers';
 import { LocalRuleBasedIntelligence, type CocoCentralIntelligencePort } from './ports';
+import { pickLightThought, type LightThoughtContext } from './lightThoughts';
 import {
   evaluateMemoryNodeWorthiness,
   type OperationalActivityCategory,
@@ -211,6 +212,9 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
   private blockedTargetCounts: Record<string, number> = {};
   private evolutionHistory: MemoryEvolutionEvent[] = [];
   private operationalHistory: OperationalActivityEntry[] = [];
+  private lightThoughtSequence = 0;
+  private lastLightThoughtKey = '';
+  private lastLightThoughtSimMs = -100000;
   private boardTracker: DiscoveryBoardTrackerState = {
     lastBoardVisitCycle: -100,
     lastOrganizedDigest: '',
@@ -364,7 +368,6 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
         (i.type === 'explore_novelty' && targetId === null) ||
         (i.type === 'investigate_target' && targetId === null),
       preferObserve: i.type === 'observe_focus',
-      preferRest: i.type === 'rest_and_reflect',
       allowRevisit: Boolean(i.allowRevisit),
     };
   }
@@ -391,6 +394,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       evolutionHistory: this.evolutionHistory,
       operationalHistory: this.operationalHistory,
       boardTracker: { ...this.boardTracker },
+      lightThoughtSequence: this.lightThoughtSequence,
     });
   }
 
@@ -421,7 +425,15 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
         this.lastReactiveAtMs = Math.max(0, snapshot.lastReactiveAtMs);
       }
       if (snapshot.activeIntention && typeof snapshot.activeIntention === 'object') {
-        this.activeIntention = jsonClone(snapshot.activeIntention);
+        const restoredIntention = jsonClone(snapshot.activeIntention) as CognitiveIntention;
+        // Save antigo: intenção de descanso vira observação tranquila.
+        if ((restoredIntention.type as string) === 'rest_and_reflect') {
+          restoredIntention.type = 'observe_focus';
+        }
+        this.activeIntention = restoredIntention;
+      }
+      if (typeof snapshot.lightThoughtSequence === 'number' && Number.isFinite(snapshot.lightThoughtSequence)) {
+        this.lightThoughtSequence = Math.max(0, Math.floor(snapshot.lightThoughtSequence));
       }
       if (Array.isArray(snapshot.recentThoughts)) {
         this.recentThoughts = snapshot.recentThoughts.slice(0, this.maxRecentThoughts).map(jsonClone);
@@ -433,7 +445,13 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
         this.recentThoughtSignatures = { ...snapshot.recentThoughtSignatures };
       }
       if (snapshot.lastWorldContext && typeof snapshot.lastWorldContext === 'object') {
-        this.lastWorldContext = { ...snapshot.lastWorldContext };
+        // Save antigo pode trazer energia/descanso: ignora esses campos.
+        const { energyPercent: _oldEnergy, isResting: _oldResting, ...restContext } =
+          snapshot.lastWorldContext as CognitiveWorldContext & {
+            energyPercent?: number;
+            isResting?: boolean;
+          };
+        this.lastWorldContext = restContext;
       }
       if (typeof snapshot.paused === 'boolean') {
         this.paused = snapshot.paused;
@@ -486,8 +504,8 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     const { interests, goals, emotional } = mindState;
     const activeInv = interests.investigations.find((inv) => inv.status === 'active');
 
-    // Reativa objetivos adiados ('pending') se energia recuperou e não há bloqueio recorrente
-    if (emotional.energy >= 58 && emotional.restNeed <= 55 && emotional.fear <= 50) {
+    // Reativa objetivos adiados ('pending') se não há bloqueio recorrente
+    if (emotional.fear <= 50) {
       for (const g of goals) {
         if (g.status === 'pending' && (this.blockedGoalCounts[g.id] ?? 0) === 0) {
           this.mind.updateGoal(g.id, { status: 'active' });
@@ -563,6 +581,104 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     }
   }
 
+
+  /**
+   * Pensamento leve imediato, local e sem custo de IA: a mente acompanha
+   * o corpo quando ele chega, é chamado, aceita convite ou interage.
+   * Anti-repetição pelo histórico recente e pela sequência de frases.
+   */
+  public recordLightThought(
+    context: LightThoughtContext,
+    options: { force?: boolean; trigger?: CognitiveTriggerSource; cycleKind?: CognitiveCycleKind } = {},
+  ): CognitiveThought | null {
+    if (this.paused && !options.force) return null;
+    const key = `${context.kind}:${(context.label ?? '').trim().toLowerCase()}`;
+    if (
+      !options.force &&
+      key === this.lastLightThoughtKey &&
+      this.simClockMs - this.lastLightThoughtSimMs < 3000
+    ) {
+      return null;
+    }
+
+    const mindState = this.mind.getState();
+    const focusGoal =
+      mindState.goals.find((g) => g.id === this.currentFocusGoalId) ??
+      mindState.goals.find((g) => g.status === 'active');
+    const activeInv = mindState.interests.investigations.find((i) => i.status === 'active');
+    const memoryTitle =
+      context.memoryTitle ??
+      mindState.experiences[0]?.involvedObject ??
+      activeInv?.topic;
+    const choice = pickLightThought(
+      {
+        ...context,
+        goalLabel: context.goalLabel ?? focusGoal?.description ?? this.activeIntention?.summary,
+        memoryTitle,
+        curiosityPercent: context.curiosityPercent ?? this.lastWorldContext.curiosityPercent,
+        zoneLabel: context.zoneLabel ?? this.lastWorldContext.zoneLabel,
+        behaviorState: context.behaviorState ?? this.lastWorldContext.behaviorState,
+      },
+      this.recentThoughts.map((t) => t.text),
+      this.lightThoughtSequence,
+    );
+    if (this.recentThoughts.slice(0, 4).some((t) => t.text === choice.text)) {
+      return null;
+    }
+    this.lightThoughtSequence += 1;
+    this.lastLightThoughtKey = key;
+    this.lastLightThoughtSimMs = this.simClockMs;
+
+    const thought: CognitiveThought = {
+      id: this.nextId('thought'),
+      signature: choice.signature,
+      cycleNumber: this.cycleCount,
+      cycleKind: options.cycleKind ?? 'light',
+      trigger: options.trigger ?? 'world_event',
+      text: choice.text,
+      relatedTopic: context.label ?? activeInv?.topic,
+      relatedGoalId: focusGoal?.id,
+      relatedInvestigationId: activeInv?.id,
+      createdAt: this.isoNow(),
+    };
+    this.recentThoughts.unshift(thought);
+    if (this.recentThoughts.length > this.maxRecentThoughts) {
+      this.recentThoughts.length = this.maxRecentThoughts;
+    }
+    this.recentThoughtSignatures[choice.signature] = this.cycleCount;
+    this.pruneOldSignatures();
+
+    const result: CognitiveCycleResult = {
+      cycleNumber: this.cycleCount,
+      kind: thought.cycleKind,
+      trigger: thought.trigger,
+      phasesExecuted: [],
+      processedEvents: [],
+      thought: jsonClone(thought),
+      intention: this.getActiveIntention(),
+      createdGoalIds: [],
+      updatedGoalIds: [],
+      startedInvestigationIds: [],
+      progressedInvestigationIds: [],
+      completedInvestigationIds: [],
+      raisedQuestionIds: [],
+      answeredQuestionIds: [],
+      learnedNotes: [],
+      recordedMemoryNodeIds: [],
+      updatedMemoryNodeIds: [],
+      createdEdgeIds: [],
+      recalledNodeIds: [],
+      evolutionEvents: [],
+      createdResearchNoteIds: [],
+      updatedResearchNoteIds: [],
+      concludedResearchNoteIds: [],
+      reopenedResearchNoteIds: [],
+    };
+    this.emitActivity('thinking', this.cycleCount, { summary: thought.text });
+    this.onThoughtGenerated?.(jsonClone(thought), jsonClone(result));
+    return thought;
+  }
+
   public perceiveBlockedTarget(targetId: string | null, zoneLabel?: string): void {
     const effectiveTarget = targetId ?? this.activeIntention?.targetId ?? null;
     if (effectiveTarget) {
@@ -628,6 +744,14 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     targetLabel?: string | null;
     importance?: number;
   }): void {
+    this.recordLightThought(
+      {
+        kind: 'discovery',
+        label: input.targetLabel ?? input.topic,
+        zoneLabel: input.zoneLabel,
+      },
+      { force: true, trigger: 'discovery' },
+    );
     this.perceiveEvent(
       {
         kind: 'discovery',
@@ -1230,28 +1354,24 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     this.lastWorldContext = {
       ...this.lastWorldContext,
       behaviorState: event.behaviorState,
-      isResting: event.behaviorState === 'resting',
       zoneLabel: event.zoneLabel,
       currentTargetId: event.targetId,
       currentTargetLabel: event.targetLabel,
-      energyPercent: event.vitals.energyPercent,
       curiosityPercent: event.vitals.curiosityPercent,
       attentionPercent: event.vitals.attentionPercent,
     };
 
-    if (event.type === 'resting_started') {
-      this.recordOperationalActivity({
-        category: 'descanso',
-        title: 'Pausa para descanso',
-        summary: 'Coco descansou em um cantinho tranquilo da clareira para recuperar energia.',
-        zoneLabel: event.zoneLabel,
-        targetId: event.targetId,
-        source: 'autonomy',
-      });
-      return;
-    }
-
     if (event.type === 'arrived_at_interest') {
+      this.recordLightThought(
+        {
+          kind: 'arrival',
+          label: event.targetLabel ?? event.zoneLabel,
+          zoneLabel: event.zoneLabel,
+          behaviorState: event.behaviorState,
+          curiosityPercent: event.vitals.curiosityPercent,
+        },
+        { trigger: 'autonomy_event' },
+      );
       if (event.targetId === 'quadro-de-campo') {
         this.handleDiscoveryBoardArrival(event);
         return;
@@ -1347,7 +1467,40 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       return;
     }
 
+    if (
+      event.type === 'player_invite_investigated' ||
+      event.type === 'jazz_listened' ||
+      event.type === 'robot_friendship'
+    ) {
+      this.recordLightThought(
+        {
+          kind:
+            event.type === 'jazz_listened'
+              ? 'jazz'
+              : event.type === 'robot_friendship'
+                ? 'robot'
+                : 'arrival',
+          label: event.targetLabel ?? event.zoneLabel,
+          zoneLabel: event.zoneLabel,
+          behaviorState: event.behaviorState,
+          curiosityPercent: event.vitals.curiosityPercent,
+        },
+        { trigger: 'autonomy_event' },
+      );
+      return;
+    }
+
     if (event.type === 'obstacle_rerouted') {
+      this.recordLightThought(
+        {
+          kind: 'moment',
+          label: event.targetLabel ?? event.zoneLabel,
+          zoneLabel: event.zoneLabel,
+          behaviorState: event.behaviorState,
+          curiosityPercent: event.vitals.curiosityPercent,
+        },
+        { trigger: 'autonomy_event' },
+      );
       this.recordOperationalActivity({
         category: 'caminhada_deslocamento',
         title: `Desvio perto de ${event.zoneLabel}`,
@@ -1384,7 +1537,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
    * - Não executa raciocínio pesado a cada frame: apenas acumula tempo.
    * - Dispara pensamento leve, reflexão profunda ou ciclo reativo antecipado.
    * - Impede execução simultânea de ciclos (`isCycleRunning()`).
-   * - Continua ativo durante descanso e ausência de interação do jogador.
+   * - Continua ativo durante a exploração e ausência de interação do jogador.
    */
   public tick(
     deltaSeconds: number,
@@ -1551,10 +1704,6 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       reasoning.thoughtSignature ??
       `cycle:${kind}:${reasoning.thoughtText ?? reasoning.replyText ?? 'idle'}`;
     const lastSeenAtCycle = this.recentThoughtSignatures[sig];
-    const isTransitionFromRest =
-      this.activeIntention?.type === 'rest_and_reflect' &&
-      reasoning.intention !== undefined &&
-      reasoning.intention.type !== 'rest_and_reflect';
     const isWakingDeferredGoal =
       reasoning.goalAction?.mode === 'advance' &&
       Boolean(reasoning.goalAction.goalId) &&
@@ -1563,7 +1712,6 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       );
     const isDuplicateThought =
       batchTriggers.length === 0 &&
-      !isTransitionFromRest &&
       !isWakingDeferredGoal &&
       typeof lastSeenAtCycle === 'number' &&
       this.cycleCount - lastSeenAtCycle < this.thoughtDedupeWindowCycles;
@@ -1573,8 +1721,21 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       this.invalidateStaleIntention();
       result.skippedReason = 'cooldown_or_duplicate';
       result.intention = this.getActiveIntention();
-      this.emitActivity('idle', nextCycleNumber, {
-        summary: 'Observando o bosque em silêncio.',
+      // Não repete o mesmo pensamento: nota o momento com uma frase leve nova,
+      // sem repetir os efeitos colaterais do ciclo (objetivo/memória).
+      const momentThought = this.recordLightThought(
+        {
+          kind: 'moment',
+          label: this.lastWorldContext.currentTargetLabel ?? undefined,
+          zoneLabel: this.lastWorldContext.zoneLabel,
+          behaviorState: this.lastWorldContext.behaviorState,
+          curiosityPercent: this.lastWorldContext.curiosityPercent,
+        },
+        { force: true, trigger, cycleKind: kind },
+      );
+      if (momentThought) result.thought = jsonClone(momentThought);
+      this.emitActivity('thinking', nextCycleNumber, {
+        summary: momentThought?.text ?? 'Observando o bosque em silêncio.',
         recalledNodeIds: consultedNodes.map((n) => n.id),
         recalledNodeTitles: consultedNodes.map((n) => n.title),
       });
@@ -1586,7 +1747,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
     this.recentThoughtSignatures[sig] = this.cycleCount;
     this.pruneOldSignatures();
 
-    // 4. DESEJAR + 5. PLANEJAR: avalia energia/emoções/interesses, prioriza investigações e gera objetivos
+    // 4. DESEJAR + 5. PLANEJAR: avalia emoções/interesses, prioriza investigações e gera objetivos
     const planOutcome = this.desireAndPlanPhase(reasoning, memoryContext, result);
 
     if (reasoning.hypothesis || reasoning.researchNoteAction?.hypothesis || reasoning.investigationAction?.hypothesis) {
@@ -2039,7 +2200,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
       if (linkedGoal) relatedGoalId = linkedGoal.id;
     }
 
-    if (!relatedGoalId && reasoning.intention && reasoning.intention.type !== 'rest_and_reflect') {
+    if (!relatedGoalId && reasoning.intention) {
       const needle = (reasoning.intention.topicHint ?? reasoning.intention.summary)
         .trim()
         .toLowerCase();
@@ -3230,7 +3391,7 @@ export class CocoCognitiveEngine implements CognitiveAutonomyBridge {
         goal.status === 'completed' ||
         goal.status === 'abandoned' ||
         goal.status === 'blocked' ||
-        (goal.status === 'pending' && this.activeIntention.type !== 'rest_and_reflect');
+        goal.status === 'pending';
       if (isInactive) {
         if (this.currentFocusGoalId === this.activeIntention.goalId) {
           this.currentFocusGoalId = null;

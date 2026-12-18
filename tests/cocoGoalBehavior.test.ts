@@ -137,8 +137,7 @@ async function main(): Promise<void> {
       const snap = engine.step(0.05);
       const pending = cog.tick(0.05, {
         behaviorState: snap.behaviorState,
-        isResting: snap.behaviorState === 'resting',
-        zoneLabel: snap.zoneLabel,
+                zoneLabel: snap.zoneLabel,
         currentTargetId: snap.currentTargetId,
       });
       if (pending) await pending;
@@ -248,9 +247,9 @@ async function main(): Promise<void> {
     assert(Number.isFinite(engine.getSnapshot().x), 'autonomia continua normalmente');
   });
 
-  await test('mudança de energia ou emoção altera prioridade, adia e retoma depois', async () => {
+  await test('sem energia: objetivo não é adiado por cansaço e medo gera cautela', async () => {
     const mind = new CocoMind({
-      initialEmotional: { energy: 80, restNeed: 15, fear: 10 },
+      initialEmotional: { fear: 10 },
     });
     const goal = mind.createGoal({
       description: 'Explorar a Trilha Leste dos Pinheiros',
@@ -260,30 +259,22 @@ async function main(): Promise<void> {
 
     const cog = new CocoCognitiveEngine({ mind });
     await cog.runCycle({ kind: 'light' });
-    assertEq(cog.getAutonomyGuidance()?.preferredTargetId, 'trilha-leste', 'com energia alta, foca na trilha leste');
+    assertEq(cog.getAutonomyGuidance()?.preferredTargetId, 'trilha-leste', 'foca na trilha leste');
+    assert(!('energy' in mind.getEmotionalState()), 'estado emocional sem energia');
+    assert(!('restNeed' in mind.getEmotionalState()), 'estado emocional sem necessidade de descanso');
 
-    // Queda forte de energia e aumento da necessidade de descanso
-    mind.applyEmotionalUpdate({ energy: 18, restNeed: 86 }, 'fadiga');
+    // Save antigo com energia/descanso é ignorado sem quebrar.
+    mind.restoreState({
+      emotional: { energy: 5, restNeed: 95, fear: 12 } as never,
+    });
+    assert(!('energy' in mind.getEmotionalState()), 'energia antiga ignorada no save');
     await cog.runCycle({ kind: 'light' });
-    const tiredGuidance = cog.getAutonomyGuidance();
-    assertEq(tiredGuidance?.preferRest, true, 'baixa energia altera prioridade para descansar');
-    assertEq(
-      mind.getGoals().find((g) => g.id === goal.id)?.status,
-      'pending',
-      'objetivo físico foi adiado coerentemente para pending',
-    );
-
-    // Recuperação de energia reativa o objetivo adiado
-    mind.applyEmotionalUpdate({ energy: 85, restNeed: 15 }, 'descansado');
-    await cog.runCycle({ kind: 'light' });
-    const restedGuidance = cog.getAutonomyGuidance();
-    assertEq(restedGuidance?.preferRest, false, 'após descansar, volta à ação');
     assertEq(
       mind.getGoals().find((g) => g.id === goal.id)?.status,
       'active',
-      'objetivo adiado foi retomado',
+      'objetivo não é adiado por cansaço',
     );
-    assertEq(restedGuidance?.preferredTargetId, 'trilha-leste', 'retoma objetivo anterior');
+    assertEq(cog.getAutonomyGuidance()?.preferredTargetId, 'trilha-leste', 'mantém o objetivo');
   });
 
   await test('objetivos não ficam alternando sem necessidade (histerese de foco)', async () => {

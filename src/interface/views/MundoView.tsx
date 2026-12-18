@@ -150,10 +150,10 @@ export function MundoView({ onNavigateTab }: MundoViewProps) {
             </div>
             <div className="p-2.5 rounded-xl bg-surface-container-low">
               <span className="font-label-sm text-[11px] text-on-surface-variant block">
-                Energia Vital
+                Atenção
               </span>
               <span className="font-title-sm text-title-sm text-primary">
-                {explorer.vitals.energyPercent}%
+                {explorer.vitals.attentionPercent}%
               </span>
             </div>
             <div className="p-2.5 rounded-xl bg-surface-container-low">

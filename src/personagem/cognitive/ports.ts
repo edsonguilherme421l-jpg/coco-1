@@ -221,6 +221,17 @@ function pickAutonomousStudyNote(
  * Raciocínio local determinístico baseado em regras, personalidade, emoções,
  * avaliação de objetivos e memórias. Atua como fallback completo sem IA externa.
  */
+
+function pickVariedThought(options: string[], cycleNumber: number, recentTexts: string[]): string {
+  const recent = new Set(recentTexts.slice(0, 8));
+  const start = Math.abs(cycleNumber) % options.length;
+  for (let offset = 0; offset < options.length; offset++) {
+    const candidate = options[(start + offset) % options.length];
+    if (!recent.has(candidate)) return candidate;
+  }
+  return options[start];
+}
+
 export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
   public readonly mode = 'local-fallback' as const;
   public readonly modelLabel = 'local-rule-based-v2';
@@ -234,6 +245,7 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       pendingEvents,
       worldContext,
       recentThoughtSignatures,
+      recentThoughtTexts = [],
       currentFocusGoalId,
       focusCommitmentCycles,
       blockedGoalCounts = {},
@@ -253,8 +265,6 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       (p) => p.event.topic ?? p.event.targetLabel ?? p.event.title,
     );
 
-    const isResting = Boolean(worldContext.isResting || worldContext.behaviorState === 'resting');
-    const tired = emotional.energy < 28 || emotional.restNeed > 76;
     const fearful = emotional.fear > 58 && personality.caution >= personality.courage;
 
     // 1. Eventos pendentes relevantes (prioriza obstáculo/bloqueio físico se presente no lote)
@@ -1041,8 +1051,8 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       }
     }
 
-    // 2. Energia baixa / necessidade de descanso / medo alto -> adia objetivo físico pesado e prioriza descanso/cautela
-    if (isResting || tired || fearful) {
+    // 2. Medo alto -> cautela e observação em segurança
+    if (fearful) {
       const topInv = pickHighestPriorityInvestigation(activeInvestigations);
       const bestEval = selectBestGoalEvaluation({
         goals: allOpenGoals,
@@ -1059,22 +1069,28 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
         bestEval && bestEval.recommendation === 'defer' && bestEval.goal.status === 'active';
 
       const restSig = topInv
-        ? `rest-reflect:${topInv.id}`
-        : `rest-calm:${cycleKind}`;
+        ? `cautious-observe:${topInv.id}`
+        : `cautious-observe:${cycleKind}`;
 
       const matchedNode = topInv
         ? findMatchingMemoryNode(topInv.topic, memoryContext.relatedNodes)
         : memoryContext.relatedNodes[0] ?? null;
 
       return {
-        thoughtText: fearful
-          ? 'Estou cauteloso agora; vou observar o entorno em segurança antes de seguir adiante.'
-          : topInv
-            ? `Enquanto descanso, organizo minhas ideias sobre "${topInv.topic}"${matchedNode ? ` e "${matchedNode.title}"` : ''}.`
-            : 'Descansar em silêncio ajuda a recuperar energia para os próximos objetivos.',
+        thoughtText: pickVariedThought(
+          [
+            'Estou cauteloso agora; vou observar o entorno em segurança antes de seguir adiante.',
+            topInv
+              ? `De longe, organizo minhas ideias sobre "${topInv.topic}"${matchedNode ? ` e "${matchedNode.title}"` : ''} antes de chegar perto.`
+              : 'Vou olhar com calma ao redor antes do próximo passo.',
+            'O bosque parece maior quando estou apreensivo. Melhor respirar e observar.',
+          ],
+          cycleNumber,
+          recentThoughtTexts,
+        ),
         thoughtSignature: restSig,
         hypothesis: topInv
-          ? `Quando eu recuperar energia, posso conferir novas pistas sobre "${topInv.topic}".`
+          ? `Quando me sentir seguro, posso conferir novas pistas sobre "${topInv.topic}".`
           : undefined,
         goalAction: shouldDeferGoal
           ? {
@@ -1092,29 +1108,20 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
                 hypothesis:
                   topInv.hypothesis ??
                   `Reflexão em repouso: conectar "${topInv.topic}" com memórias próximas.`,
-                finding: 'Reflexão durante o descanso levantou nova pista para checar depois.',
+                finding: 'Observação cautelosa levantou nova pista para checar depois.',
                 progressDelta: 15,
               }
             : undefined,
         intention: {
-          type: fearful ? 'observe_focus' : 'rest_and_reflect',
-          summary: fearful
-            ? 'Observar com cautela em local seguro'
-            : topInv
-              ? `Descansar refletindo sobre ${topInv.topic}`
-              : 'Descansar e recuperar energia',
-          reason: tired
-            ? 'Energia baixa ou necessidade de descanso elevada'
-            : fearful
-              ? 'Medo elevado com cautela predominante'
-              : 'Pausa serena para organizar memórias',
-          priority: tired ? 90 : fearful ? 82 : 58,
+          type: 'observe_focus',
+          summary: 'Observar com cautela em local seguro',
+          reason: 'Medo elevado com cautela predominante',
+          priority: 82,
           targetId: null,
           topicHint: topInv?.topic,
           expiresAfterCycles: 2,
         },
-        // Pensamentos durante descanso continuam no fluxo de pensamentos (thoughtText),
-        // mas não criam nós permanentes no grafo de memórias.
+        // Pensamentos de cautela não criam nós permanentes no grafo de memórias.
       };
     }
 
@@ -1186,8 +1193,27 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
         thoughtText: canFinish
           ? `Já reuni evidências suficientes sobre "${ongoingInv.topic}" e posso concluir essa investigação!`
           : actionTarget && actionTarget !== primaryTarget
-            ? `Para continuar investigando "${ongoingInv.topic}", vale conferir pistas relacionadas em outro ponto.`
-            : `Continuo focado em investigar "${ongoingInv.topic}": ${ongoingInv.question}`,
+            ? pickVariedThought(
+                [
+                  `Para continuar investigando "${ongoingInv.topic}", vale conferir pistas relacionadas em outro ponto.`,
+                  `"${ongoingInv.topic}" pode ter deixado rastro em outro cantinho. Vou comparar.`,
+                  `Se eu olhar "${ongoingInv.topic}" de outro ângulo, talvez a resposta apareça.`,
+                ],
+                cycleNumber,
+                recentThoughtTexts,
+              )
+            : pickVariedThought(
+                [
+                  `Continuo focado em investigar "${ongoingInv.topic}": ${ongoingInv.question}`,
+                  `"${ongoingInv.topic}" ainda guarda uma pergunta boa: ${ongoingInv.question}`,
+                  `No caminho, vou ficar de olho em qualquer sinal de "${ongoingInv.topic}".`,
+                  matchedNode
+                    ? `Lembrei de "${matchedNode.title}" e isso pode ajudar em "${ongoingInv.topic}".`
+                    : `Cada passo perto de "${ongoingInv.topic}" pode virar uma pista nova.`,
+                ],
+                cycleNumber,
+                recentThoughtTexts,
+              ),
         thoughtSignature: invSig,
         hypothesis:
           ongoingInv.hypothesis ??
@@ -1253,13 +1279,21 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       };
     }
 
-    // 4. Retomar investigação pausada/interrompida quando energia e calma permitirem
+    // 4. Retomar investigação pausada/interrompida
     const pausedInv = pausedInvestigations[0];
-    if (pausedInv && emotional.energy >= 50 && !fearful) {
+    if (pausedInv && !fearful) {
       const targetId = inferTargetIdFromText(pausedInv.topic);
       if (!targetId || (blockedTargetCounts[targetId] ?? 0) === 0) {
         return {
-          thoughtText: `Agora que estou bem, quero retomar a investigação interrompida sobre "${pausedInv.topic}".`,
+          thoughtText: pickVariedThought(
+            [
+              `Quero retomar a investigação interrompida sobre "${pausedInv.topic}" com olhar novo.`,
+              `"${pausedInv.topic}" ficou esperando por mim. Hora de voltar às pistas.`,
+              `Lembrei da investigação sobre "${pausedInv.topic}"; ainda tem coisa pra descobrir ali.`,
+            ],
+            cycleNumber,
+            recentThoughtTexts,
+          ),
           thoughtSignature: `resume-inv:${pausedInv.id}`,
           investigationAction: {
             mode: 'advance',
@@ -1317,7 +1351,16 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
       const goalTarget = bestGoalEval.targetId;
       const isRevisit = bestGoalEval.goal.description.toLowerCase().includes('revisit');
       return {
-        thoughtText: `Meu foco agora é "${bestGoalEval.goal.description}".`,
+        thoughtText: pickVariedThought(
+          [
+            `Meu foco agora é "${bestGoalEval.goal.description}".`,
+            `"${bestGoalEval.goal.description}" é o plano — mas vou notar o caminho também.`,
+            `Se eu seguir com calma, consigo avançar em "${bestGoalEval.goal.description}".`,
+            `Hoje meu coração de explorador aponta pra "${bestGoalEval.goal.description}".`,
+          ],
+          cycleNumber,
+          recentThoughtTexts,
+        ),
         thoughtSignature: `goal-focus:${bestGoalEval.goal.id}:${bestGoalEval.goal.status}`,
         goalAction: {
           mode: 'advance',
@@ -1473,7 +1516,15 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
     // 8. Iniciativa social ou exploração espontânea coerente
     if (emotional.socialNeed > 65 && personality.sociability >= 50) {
       return {
-        thoughtText: 'Deu vontade de passar perto do robô companheiro para ver como ele está.',
+        thoughtText: pickVariedThought(
+          [
+            'Deu vontade de passar perto do robô companheiro para ver como ele está.',
+            'Meu amigo robô deve ter um bip novo pra me contar.',
+            'Uma visitinha ao Robô da Clareira ia deixar o dia mais alegre.',
+          ],
+          cycleNumber,
+          recentThoughtTexts,
+        ),
         thoughtSignature: 'social:robo-companheiro',
         goalAction: {
           mode: 'create',
@@ -1509,7 +1560,16 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
     }
 
     return {
-      thoughtText: `Estou curioso para descobrir detalhes novos perto de ${chosenHint.label}.`,
+      thoughtText: pickVariedThought(
+        [
+          `Estou curioso para descobrir detalhes novos perto de ${chosenHint.label}.`,
+          `${chosenHint.label} está me chamando baixinho. Vou espiar.`,
+          `Se eu passar por ${chosenHint.label}, aposto que noto algo novo.`,
+          `Hoje quero olhar ${chosenHint.label} como se fosse a primeira vez.`,
+        ],
+        cycleNumber,
+        recentThoughtTexts,
+      ),
       thoughtSignature: `spontaneous:${chosenHint.targetId}`,
       newCuriosity:
         personality.curiosity >= 52 &&

@@ -6,7 +6,7 @@ import type {
 /**
  * Porta preparatória para futura integração com Gemini (Etapa 3+).
  * IMPORTANTE: Deve ser acionada apenas em eventos discretos relevantes (ex: chegada a um marco,
- * descanso ou descoberta), nunca a cada frame de movimento.
+ * chegada ou descoberta), nunca a cada frame de movimento.
  */
 export interface CognitiveAdvisorPort {
   readonly mode: 'local-rule-based' | 'gemini-ready';
@@ -29,11 +29,6 @@ const LOCAL_OBSERVE_THOUGHTS = [
   'Quantas folhas novas brotaram perto da trilha desde ontem!',
 ];
 
-const LOCAL_REST_THOUGHTS = [
-  'Um minutinho de sombra e respiro fundo antes da próxima caminhada.',
-  'O vento fresco nas copas ajuda a recuperar as forças para explorar mais longe.',
-];
-
 export class LocalRuleBasedCognitiveAdvisor implements CognitiveAdvisorPort {
   public readonly mode = 'local-rule-based' as const;
   private counter = 0;
@@ -43,10 +38,6 @@ export class LocalRuleBasedCognitiveAdvisor implements CognitiveAdvisorPort {
       return event.defaultThoughtQuote;
     }
 
-    if (event.type === 'resting_started') {
-      const idx = this.counter++ % LOCAL_REST_THOUGHTS.length;
-      return LOCAL_REST_THOUGHTS[idx];
-    }
 
     if (
       event.type === 'state_changed' &&
@@ -91,7 +82,5 @@ export function getBehaviorStateLabel(state: CocoBehaviorState): string {
       return 'Curioso';
     case 'observing':
       return 'Observando';
-    case 'resting':
-      return 'Descansando';
   }
 }

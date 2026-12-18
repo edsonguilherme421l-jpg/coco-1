@@ -74,7 +74,6 @@ function buildSampleRequest(mind: CocoMind, repo: InMemoryGraphRepository): Cent
     worldContext: {
       behaviorState: 'exploring',
       zoneLabel: 'Clareira Oeste',
-      energyPercent: 82,
       curiosityPercent: 78,
     },
     activeIntention: null,

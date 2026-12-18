@@ -203,23 +203,21 @@ export function evaluateGoal(
     ),
   );
 
-  // Dificuldade: bloqueios físicos acumulados + fadiga + medo relativo à coragem
-  const fatigue = Math.max(0, 45 - emotional.energy) + Math.max(0, emotional.restNeed - 60);
+  // Dificuldade: bloqueios físicos acumulados + medo relativo à coragem
   const fearPenalty =
     emotional.fear > 50 && personality.caution >= personality.courage
       ? (emotional.fear - 45) * 0.7
       : 0;
   const difficultyScore = Math.min(
     100,
-    Math.round(totalBlockCount * 28 + fatigue * 0.7 + fearPenalty),
+    Math.round(totalBlockCount * 28 + fearPenalty),
   );
 
-  // Compatibilidade com energia/emoção e decisão de adiar/abandonar
-  const tired = emotional.energy < 28 || emotional.restNeed > 76;
+  // Compatibilidade com emoção e decisão de adiar/abandonar
   const veryFearful = emotional.fear > 65 && personality.caution >= personality.courage;
 
   let recommendation: GoalEvaluation['recommendation'] = 'execute';
-  let justification = 'Objetivo compatível com energia, emoção e prioridades atuais.';
+  let justification = 'Objetivo compatível com emoção e prioridades atuais.';
 
   if (
     totalBlockCount >= 3 ||
@@ -231,9 +229,6 @@ export function evaluateGoal(
   } else if (totalBlockCount >= 1 && goal.priority < 75) {
     recommendation = 'defer';
     justification = 'Objetivo adiado temporariamente devido a bloqueio no trajeto.';
-  } else if (tired && goal.priority < 88) {
-    recommendation = 'defer';
-    justification = 'Objetivo adiado para priorizar descanso devido à energia baixa.';
   } else if (veryFearful && difficultyScore >= 45) {
     recommendation = 'defer';
     justification = 'Objetivo adiado por cautela diante do medo elevado no momento.';

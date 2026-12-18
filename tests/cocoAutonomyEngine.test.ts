@@ -59,27 +59,23 @@ function assertDeep(a: unknown, b: unknown, msg: string): void {
 // Helpers
 // ----------------------------------------------------------------------------
 
-const VITALS = { curiosityPercent: 50, energyPercent: 76, attentionPercent: 50 };
+const VITALS = { curiosityPercent: 50, attentionPercent: 50 };
 
 function makeNav(): WorldNavigationMap { return new WorldNavigationMap(); }
 
 function baseInfluence(over: Partial<CocoAutonomyInfluence> = {}): CocoAutonomyInfluence {
   return {
     interestBias: 1,
-    restPriority: 1,
     playBias: 1,
     socialSeek: 1,
     persistenceBias: 1,
     cautionBias: 1,
     courage: 50,
     creativityBias: 1,
-    energyLevel: 70,
     curiosityLevel: 58,
     fearLevel: 15,
-    restNeed: 25,
     activeInterest: null,
     activeGoal: null,
-    suggestsRest: false,
     ...over,
   };
 }
@@ -161,7 +157,6 @@ function runUntilNotObserving(e: CocoAutonomyEngine, max = 600): void {
 }
 
 function poseFor(state: CocoBehaviorState): CocoPoseMode {
-  if (state === 'resting') return 'rest';
   if (state === 'observing') return 'observe';
   return 'walk';
 }
@@ -265,7 +260,7 @@ async function main(): Promise<void> {
 
     runUntilNotObserving(e);
     const s = e.getSnapshot().behaviorState;
-    assert(['exploring', 'approaching_interest', 'resting'].includes(s), `observing -> estado válido (${s})`);
+    assert(['exploring', 'approaching_interest'].includes(s), `observing -> estado válido (${s})`);
     assertEq(e.getSnapshot().poseMode, poseFor(s), 'poseMode coerente');
     assertEq(getBehaviorStateLabel(s), labelOf(s), 'label PT coerente');
 
@@ -275,80 +270,47 @@ async function main(): Promise<void> {
     assert(sawObserving, 'retorna a observing');
   });
 
-  // ---- descanso e recuperação de energia ----
-  await test('descanso e recuperação de energia', () => {
+  // ---- sem sistema de energia ----
+  await test('sem energia: vitais só curiosidade/atenção e nunca descansa por cansaço', () => {
     const events: CocoAutonomyEvent[] = [];
     const e = new CocoAutonomyEngine({
       navigationMap: makeNav(),
       seed: 3,
-      initialVitals: { curiosityPercent: 50, energyPercent: 10, attentionPercent: 50 },
+      initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
       onMilestoneEvent: (ev) => events.push(ev),
     });
-    const startEnergy = e.getSnapshot().vitals.energyPercent;
-    assertEq(startEnergy, 10, 'energia inicial');
-
-    let restingEnergyMax = startEnergy;
-    let leftResting = false;
-    let energyOnLeaveResting = 0;
-    for (let i = 0; i < 600; i++) {
-      const s = e.step(0.05);
-      if (s.behaviorState === 'resting') restingEnergyMax = Math.max(restingEnergyMax, s.vitals.energyPercent);
-      if (events.some((x) => x.type === 'resting_started') && s.behaviorState !== 'resting' && !leftResting) {
-        leftResting = true;
-        energyOnLeaveResting = s.vitals.energyPercent;
-        break;
-      }
+    assert(!('energyPercent' in e.getSnapshot().vitals), 'vitals sem energyPercent');
+    for (let i = 0; i < 1200; i++) {
+      const snap = e.step(0.05);
+      assert(
+        ['observing', 'exploring', 'approaching_interest'].includes(snap.behaviorState),
+        `estado sem descanso (${snap.behaviorState})`,
+      );
     }
-
-    assert(events.some((x) => x.type === 'resting_started'), 'emitido resting_started');
-    assert(restingEnergyMax > startEnergy, 'energia recupera durante descanso');
-    assert(leftResting, 'sai de resting após recuperar');
-    assert(energyOnLeaveResting >= 62, `ao sair de resting energia >= 62 (${energyOnLeaveResting})`);
-    assert(['exploring', 'approaching_interest', 'observing'].includes(e.getSnapshot().behaviorState), 'após resting escolhe nova atividade');
-
-    // observing também recupera energia lentamente
-    const o = new CocoAutonomyEngine({ navigationMap: makeNav(), seed: 3, initialVitals: { curiosityPercent: 50, energyPercent: 10, attentionPercent: 50 } });
-    // não deixa entrar em resting: verificamos recuperação no início (observing +0.45/s)
-    const e0 = o.getSnapshot().vitals.energyPercent;
-    o.step(0.05);
-    assert(o.getSnapshot().vitals.energyPercent >= e0, 'observing recupera energia');
+    assert(!events.some((x) => (x.type as string) === 'resting_started'), 'sem evento de descanso');
   });
 
-  // ---- influência restPriority ----
-  await test('influência de restPriority (mind) modula descanso', () => {
-    const seed = 11;
-    const energy = 30;
-    const evLow: CocoAutonomyEvent[] = [];
-    const evHigh: CocoAutonomyEvent[] = [];
-    const low = new CocoAutonomyEngine({
-      navigationMap: makeNav(), seed, mind: makeStubMind({ restPriority: 0.6, interestBias: 1 }),
-      initialVitals: { curiosityPercent: 50, energyPercent: energy, attentionPercent: 50 },
-      onMilestoneEvent: (ev) => evLow.push(ev),
+  await test('convite e chamado não são recusados por cansaço', () => {
+    const e = new CocoAutonomyEngine({
+      navigationMap: makeNav(),
+      seed: 7,
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
-    const high = new CocoAutonomyEngine({
-      navigationMap: makeNav(), seed, mind: makeStubMind({ restPriority: 1.4, interestBias: 1 }),
-      initialVitals: { curiosityPercent: 50, energyPercent: energy, attentionPercent: 50 },
-      onMilestoneEvent: (ev) => evHigh.push(ev),
-    });
-    runUntilNotObserving(low);
-    runUntilNotObserving(high);
-    assertEq(high.getSnapshot().behaviorState, 'resting', 'restPriority alto -> resting');
-    assert(evHigh.some((x) => x.type === 'resting_started'), 'restPriority alto emite resting_started');
-    assert(low.getSnapshot().behaviorState !== 'resting', 'restPriority baixo -> não descansa');
-    assert(!evLow.some((x) => x.type === 'resting_started'), 'restPriority baixo não emite resting_started');
-
-    // clamp: restPriority extremo não quebra
-    const extreme = new CocoAutonomyEngine({ navigationMap: makeNav(), seed, mind: makeStubMind({ restPriority: 999, interestBias: 1 }), initialVitals: { curiosityPercent: 50, energyPercent: energy, attentionPercent: 50 } });
-    runUntilNotObserving(extreme);
-    assert(['resting', 'exploring', 'approaching_interest'].includes(extreme.getSnapshot().behaviorState), 'restPriority extremo não quebra');
+    // Mesmo após muito tempo andando/observando, ele aceita.
+    for (let i = 0; i < 600; i++) e.step(0.05);
+    const call = e.invitePlayerCall({ x: 0, z: 0 });
+    assert(call.accepted, 'chamado aceito sem cansaço');
+    for (let i = 0; i < 200; i++) e.step(0.05);
+    const invite = e.inviteInvestigatePoint({ x: 1, z: 1 }, 'cantinho do bosque');
+    assert(invite.accepted, `convite aceito sem cansaço (${invite.thought})`);
   });
 
   // ---- influência interestBias ----
   await test('influência de interestBias (mind) modula escolha de marco', () => {
     const seed = 150; // mesma seed nos dois; só muda interestBias
     const make = (interestBias: number) => new CocoAutonomyEngine({
-      navigationMap: makeNav(), seed, mind: makeStubMind({ interestBias, restPriority: 1 }),
-      initialVitals: { curiosityPercent: 50, energyPercent: 100, attentionPercent: 50 },
+      navigationMap: makeNav(), seed, mind: makeStubMind({ interestBias }),
+      initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
     });
     const lowI = make(0.5);
     const highI = make(1.5);
@@ -370,14 +332,14 @@ async function main(): Promise<void> {
     const seed = 9;
     const a = new CocoAutonomyEngine({ navigationMap: makeNav(), seed });
     assertEq(a.getMind(), undefined, 'sem mente getMind() undefined');
-    const b = new CocoAutonomyEngine({ navigationMap: makeNav(), seed, mind: makeStubMind({ restPriority: 1, interestBias: 1 }) });
+    const b = new CocoAutonomyEngine({ navigationMap: makeNav(), seed, mind: makeStubMind({ interestBias: 1 }) });
     const aOut = runSteps(a, 150, 0.05);
     const bOut = runSteps(b, 150, 0.05);
     assertDeep(aOut, bOut, 'sem mind idêntico a mind com influence=1.0');
-    // sem mind, restPriority ??1 e interestBias ??1
-    const c = new CocoAutonomyEngine({ navigationMap: makeNav(), seed, initialVitals: { curiosityPercent: 50, energyPercent: 100, attentionPercent: 50 } });
+    // sem mind, interestBias ??1
+    const c = new CocoAutonomyEngine({ navigationMap: makeNav(), seed, initialVitals: { curiosityPercent: 50, attentionPercent: 50 } });
     runUntilNotObserving(c);
-    assert(['exploring', 'approaching_interest', 'resting'].includes(c.getSnapshot().behaviorState), 'funciona sem mente');
+    assert(['exploring', 'approaching_interest'].includes(c.getSnapshot().behaviorState), 'funciona sem mente');
   });
 
   // ---- eventos de autonomia ----
@@ -387,28 +349,22 @@ async function main(): Promise<void> {
     const advisor = new LocalRuleBasedCognitiveAdvisor();
     const e = new CocoAutonomyEngine({
       navigationMap: makeNav(), seed: 5, cognitiveAdvisor: advisor, telemetryPersistence: telemetry,
-      initialVitals: { curiosityPercent: 50, energyPercent: 10, attentionPercent: 50 },
+      initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
       onMilestoneEvent: (ev, thought) => events.push({ ev, thought }),
     });
     for (let i = 0; i < 400; i++) e.step(0.05);
 
     assert(events.some((x) => x.ev.type === 'state_changed'), 'state_changed');
-    assert(events.some((x) => x.ev.type === 'resting_started'), 'resting_started');
     // shape do evento
     const first = events[0].ev;
     assert(typeof first.timestampMs === 'number', 'timestampMs');
-    assert(['observing', 'resting', 'exploring', 'approaching_interest'].includes(first.behaviorState), 'behaviorState');
+    assert(['observing', 'exploring', 'approaching_interest'].includes(first.behaviorState), 'behaviorState');
     assert(typeof first.zoneLabel === 'string', 'zoneLabel');
     assert(first.position && typeof first.position.x === 'number' && typeof first.position.z === 'number', 'position');
-    assert(first.vitals && typeof first.vitals.energyPercent === 'number', 'vitals');
+    assert(first.vitals && typeof first.vitals.curiosityPercent === 'number' && !('energyPercent' in first.vitals), 'vitals sem energia');
     assert('targetId' in first && 'targetLabel' in first, 'targetId/targetLabel');
     // persistência de telemetria
     assert(telemetry.getRecentMilestones().length > 0, 'telemetry registra milestones');
-    // cognitiveAdvisor resolve thought (não altera decisão; só thought)
-    const rest = events.find((x) => x.ev.type === 'resting_started');
-    assert(rest !== undefined && typeof rest.thought === 'string' && rest.thought!.length > 0, 'resting resolvedThought');
-    // resting_started não tem defaultThoughtQuote; vem do advisor
-    assertEq(rest!.ev.defaultThoughtQuote, undefined, 'resting_started sem defaultThoughtQuote');
   });
 
   // ---- arrived_at_interest ----
@@ -426,8 +382,8 @@ async function main(): Promise<void> {
     });
     const events: { ev: CocoAutonomyEvent; thought: string | null }[] = [];
     const e = new CocoAutonomyEngine({
-      navigationMap: nav, seed: 150, mind: makeStubMind({ interestBias: 1.5, restPriority: 1 }),
-      initialPosition: { x: 0, z: 0 }, initialVitals: { curiosityPercent: 50, energyPercent: 100, attentionPercent: 50 },
+      navigationMap: nav, seed: 150, mind: makeStubMind({ interestBias: 1.5 }),
+      initialPosition: { x: 0, z: 0 }, initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
       onMilestoneEvent: (ev, thought) => events.push({ ev, thought }),
     });
     for (let i = 0; i < 200; i++) { e.step(0.05); if (events.some((x) => x.ev.type === 'arrived_at_interest')) break; }
@@ -449,7 +405,7 @@ async function main(): Promise<void> {
     const navBefore = navSnapshot(nav as WorldNavigationMap);
     const e = new CocoAutonomyEngine({
       navigationMap: nav, seed: 1, initialPosition: { x: 0, z: 0 },
-      initialVitals: { curiosityPercent: 50, energyPercent: 100, attentionPercent: 50 },
+      initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
       onMilestoneEvent: (ev) => events.push(ev),
     });
     for (let i = 0; i < 400; i++) e.step(0.05);
@@ -466,7 +422,7 @@ async function main(): Promise<void> {
     const nav = makeLongRouteNav();
     const e = new CocoAutonomyEngine({
       navigationMap: nav, seed: 1, initialPosition: { x: 0, z: 0 },
-      initialVitals: { curiosityPercent: 50, energyPercent: 100, attentionPercent: 50 },
+      initialVitals: { curiosityPercent: 50, attentionPercent: 50 },
       onMilestoneEvent: (ev) => events.push(ev),
     });
     let resumed = false;
@@ -517,7 +473,6 @@ function labelOf(s: CocoBehaviorState): string {
     case 'exploring': return 'Explorando';
     case 'approaching_interest': return 'Curioso';
     case 'observing': return 'Observando';
-    case 'resting': return 'Descansando';
   }
 }
 

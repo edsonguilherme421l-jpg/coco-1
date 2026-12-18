@@ -126,7 +126,7 @@ const ROUTINE_PATTERNS: Array<{
     pattern:
       /\b(coco descansou|voltou a descansar|inicio de descanso|descansando em um cantinho|descansar em silencio|momento de calma ajudou a consolidar impressoes|recuperar energia para os proximos objetivos)\b/i,
     category: 'descanso',
-    reason: 'Evento rotineiro de descanso/recuperação de energia',
+    reason: 'Evento rotineiro antigo de pausa',
   },
   {
     pattern:
@@ -202,7 +202,7 @@ export function matchRoutineMemoryPattern(
     return {
       isRoutine: true,
       category: 'reflexao_rotineira',
-      reason: 'Reflexão automática associada ao descanso sem novo aprendizado',
+      reason: 'Reflexão automática antiga sem novo aprendizado',
     };
   }
 

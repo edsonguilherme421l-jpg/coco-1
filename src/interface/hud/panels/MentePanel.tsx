@@ -137,7 +137,7 @@ export function MentePanel({ onOpenPanel, onInspectMemoryNode }: MentePanelProps
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="font-mono text-[11px] tabular-nums text-on-surface-variant flex items-center gap-2.5">
                 <span className="text-tertiary">Curiosidade {explorer.vitals.curiosityPercent}%</span>
-                <span className="text-primary">Energia {explorer.vitals.energyPercent}%</span>
+                <span className="text-primary">Atenção {explorer.vitals.attentionPercent}%</span>
               </div>
               <button
                 type="button"

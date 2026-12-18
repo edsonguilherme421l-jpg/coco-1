@@ -52,7 +52,7 @@ async function main(): Promise<void> {
       navigationMap: new WorldNavigationMap(),
       mind,
       seed: 42,
-      initialVitals: { curiosityPercent: 90, energyPercent: 85, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
     for (let i = 0; i < 40; i++) engine.step(0.05);
 
@@ -87,19 +87,20 @@ async function main(): Promise<void> {
     );
   });
 
-  await test('apontar lugar inalcançável ou cansado: recusa honesta', () => {
-    const tired = new CocoAutonomyEngine({
+  await test('apontar lugar inalcançável recusa; sem cansaço, lugar alcançável aceita', () => {
+    const noTired = new CocoAutonomyEngine({
       navigationMap: new WorldNavigationMap(),
       seed: 3,
-      initialVitals: { curiosityPercent: 90, energyPercent: 20, attentionPercent: 60 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 60 },
     });
-    const refusedTired = tired.inviteInvestigatePoint({ x: 5, z: 5 }, 'longe');
-    assert(!refusedTired.accepted && Boolean(refusedTired.thought), 'cansado recusa');
+    for (let i = 0; i < 600; i++) noTired.step(0.05);
+    const accepted = noTired.inviteInvestigatePoint({ x: 5, z: 5 }, 'cantinho');
+    assert(accepted.accepted, 'convite não é recusado por cansaço');
 
     const engine = new CocoAutonomyEngine({
       navigationMap: new WorldNavigationMap(),
       seed: 3,
-      initialVitals: { curiosityPercent: 90, energyPercent: 85, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
     const far = engine.inviteInvestigatePoint({ x: 40, z: 40 }, 'fim do mundo');
     assert(!far.accepted && Boolean(far.thought), 'longe demais recusa');
@@ -147,7 +148,7 @@ async function main(): Promise<void> {
       mind,
       seed: 11,
       initialPosition: { x: target!.standPoint.x, z: target!.standPoint.z },
-      initialVitals: { curiosityPercent: 85, energyPercent: 80, attentionPercent: 85 },
+      initialVitals: { curiosityPercent: 85, attentionPercent: 85 },
     });
     const thought = engine.noticeJazzCorner(JAZZ_CORNER_POSITION, true);
     assert(Boolean(thought), 'perto, ele comenta o jazz');
@@ -166,7 +167,7 @@ async function main(): Promise<void> {
       mind,
       seed: 7,
       initialPosition: { x: -2.6, z: -1.0, headingRad: 0 },
-      initialVitals: { curiosityPercent: 88, energyPercent: 82, attentionPercent: 88 },
+      initialVitals: { curiosityPercent: 88, attentionPercent: 88 },
     });
     const thought = engine.noticeRobotInteraction({ x: -3.8, z: -1.8 });
     assert(Boolean(thought), 'perto do robô, ele responde');
@@ -184,7 +185,7 @@ async function main(): Promise<void> {
       navigationMap: new WorldNavigationMap(),
       seed: 7,
       initialPosition: { x: 6, z: 5, headingRad: 0 },
-      initialVitals: { curiosityPercent: 92, energyPercent: 85, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 92, attentionPercent: 90 },
     });
     const farThought = farEngine.noticeRobotInteraction({ x: -3.8, z: -1.8 });
     assert(Boolean(farThought), 'longe, ele anuncia a visita');
@@ -209,7 +210,7 @@ async function main(): Promise<void> {
     const engine = new CocoAutonomyEngine({
       navigationMap: new WorldNavigationMap(),
       seed: 99,
-      initialVitals: { curiosityPercent: 90, energyPercent: 85, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
     engine.inviteInvestigatePoint({ x: 5, z: -3 }, 'um cantinho do bosque');
     let sawWalking = false;

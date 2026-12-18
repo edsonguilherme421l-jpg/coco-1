@@ -1,10 +1,9 @@
 export type CocoBehaviorState =
   | 'exploring'
   | 'approaching_interest'
-  | 'observing'
-  | 'resting';
+  | 'observing';
 
-export type CocoPoseMode = 'walk' | 'observe' | 'rest';
+export type CocoPoseMode = 'walk' | 'observe';
 
 export interface WorldPoint2D {
   x: number;
@@ -56,7 +55,6 @@ export interface WorldInterestTarget {
 
 export interface CocoVitalsSnapshot {
   curiosityPercent: number;
-  energyPercent: number;
   attentionPercent: number;
 }
 
@@ -85,7 +83,6 @@ export interface CocoAutonomySnapshot {
 export type CocoAutonomyEventType =
   | 'state_changed'
   | 'arrived_at_interest'
-  | 'resting_started'
   | 'obstacle_rerouted'
   | 'player_invite_investigated'
   | 'robot_friendship'

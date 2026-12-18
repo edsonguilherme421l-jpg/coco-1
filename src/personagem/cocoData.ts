@@ -22,7 +22,6 @@ export const INITIAL_COCO_PROFILE: ExplorerProfile = {
   natureBondLabel: '🌿 Amigo dos Bosques',
   vitals: {
     curiosityPercent: 92,
-    energyPercent: 76,
     attentionPercent: 92,
   },
 };

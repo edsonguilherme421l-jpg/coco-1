@@ -360,13 +360,13 @@ async function main(): Promise<void> {
     });
     assertEq(needD, null, 'Situação D sem novidades não deve mandar Coco ao quadro em loop');
 
-    // Situação B: pesquisa pausada + Coco descansado -> retoma no quadro
+    // Situação B: pesquisa pausada -> retoma no quadro
     const inv = mind.startInvestigation({
       topic: 'Pedra Rúnica',
       question: 'O musgo muda de cor sobre a pedra?',
       status: 'paused',
     });
-    mind.updateEmotion({ energy: 82, restNeed: 18 });
+    mind.updateEmotion({ fear: 10 });
     const needB = evaluateDiscoveryBoardNeed({
       mindState: mind.getState(),
       cycleNumber: engine.exportState().cycleCount + 4,

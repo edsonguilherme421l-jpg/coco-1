@@ -142,7 +142,7 @@ export function MorningBriefOverlay({
             <h2 className="font-title-sm text-[17px] text-on-surface">{brief.greeting}</h2>
             <p className="font-body-sm text-[12px] text-on-surface-variant">
               {explorer.moodLabel} · Curiosidade {explorer.vitals.curiosityPercent}% ·
-              Energia {explorer.vitals.energyPercent}%
+              Atenção {explorer.vitals.attentionPercent}%
             </p>
           </div>
         </header>
