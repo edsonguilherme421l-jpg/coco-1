@@ -11,7 +11,7 @@ export interface CocoRenderPose {
   poseMode: CocoPoseMode;
   speedNormalized: number;
   socialActivity?: 'none' | 'jazz' | 'robot' | 'investigating_invite' | 'drawing';
-  /** Noite de verdade: olhinhos sonolentos no descanso. */
+  /** Noite de verdade: olhinhos sonolentos à noite. */
   isNight?: boolean;
 }
 
@@ -26,7 +26,7 @@ export interface CocoCharacterSystem {
 /**
  * Modelo provisório composto em Cartoon Low Poly (Grupo 12+ partes) representando Coco.
  * Mantém o visual provisório enquanto recebe posição, orientação e animação procedural
- * da máquina de estados autônoma (caminhar, observar, descansar).
+ * da máquina de estados autônoma (caminhar e observar).
  */
 export function buildCocoPlaceholder(): CocoCharacterSystem {
   const group = new THREE.Group();
@@ -143,7 +143,7 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
   satchel.castShadow = true;
   bodyRoot.add(satchel);
 
-  // Braços e pernas com pivôs articulados para caminhada, observação e descanso
+  // Braços e pernas com pivôs articulados para caminhada e observação
   const limbGeo = trackGeo(new THREE.CylinderGeometry(0.072, 0.06, 0.3, 6));
   limbGeo.translate(0, -0.14, 0);
 
@@ -281,25 +281,6 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
         headPivot.rotation.y = pose?.lookYawOffset ?? 0;
         headPivot.rotation.x = 0.04;
         tail.rotation.y = Math.sin(elapsedTime * 4.2) * 0.24;
-      } else if (mode === 'rest') {
-        bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, -0.1, 0.15);
-        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0.05, 0.15);
-
-        // Pernas dobradas para frente em postura sentada de descanso
-        legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, -1.15, 0.15);
-        legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -1.15, 0.15);
-        armPivots[0].rotation.x = THREE.MathUtils.lerp(armPivots[0].rotation.x, -0.35, 0.15);
-        armPivots[1].rotation.x = THREE.MathUtils.lerp(armPivots[1].rotation.x, -0.35, 0.15);
-
-        torso.scale.y = 1.13 + Math.sin(elapsedTime * 1.4) * 0.028;
-        headPivot.rotation.y = pose?.lookYawOffset ?? Math.sin(elapsedTime * 0.5) * 0.12;
-        headPivot.rotation.x = 0.12 + Math.sin(elapsedTime * 0.9) * 0.03;
-        tail.rotation.y = Math.sin(elapsedTime * 0.9) * 0.08;
-        // Noite de verdade: olhinhos pesando de sono no descanso.
-        const eyeTarget = pose?.isNight ? 0.22 : 0.55;
-        eyeMeshes.forEach((eye) => {
-          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, eyeTarget, 0.08);
-        });
       } else if (pose?.socialActivity === 'drawing') {
         // Desenhando na mesa: sentadinho, inclinado pro papel, patinha
         // riscando em vaivém e corpinho balançando como quem capricha.
@@ -341,7 +322,7 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
         bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0, 0.2);
         bodyRoot.rotation.z = THREE.MathUtils.lerp(bodyRoot.rotation.z, 0, 0.2);
         eyeMeshes.forEach((eye) => {
-          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 1, 0.18);
+          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, pose?.isNight ? 0.55 : 1, 0.18);
         });
 
         legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, 0.06, 0.2);
@@ -358,7 +339,7 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
 
       headAnchorWorld.set(
         group.position.x,
-        group.position.y + (mode === 'rest' ? 1.38 : 1.52),
+        group.position.y + 1.52,
         group.position.z,
       );
     },

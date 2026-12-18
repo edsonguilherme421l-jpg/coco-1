@@ -55,7 +55,6 @@ export interface CocoAutonomyEngineOptions {
   initialPosition?: { x: number; z: number; headingRad?: number };
   initialVitals?: {
     curiosityPercent: number;
-    energyPercent: number;
     attentionPercent: number;
   };
   onMilestoneEvent?: (
@@ -100,7 +99,6 @@ export class CocoAutonomyEngine {
   private behaviorState: CocoBehaviorState = 'observing';
   private stateTimer = 0;
   private stateDuration = 2.6;
-  private cyclesSinceRest = 0;
 
   private speedNormalized = 0;
   private currentRoute: WorldPoint2D[] = [];
@@ -111,7 +109,6 @@ export class CocoAutonomyEngine {
   private currentActionText = 'Observando os vagalumes na margem do riacho';
 
   private curiosityPercent: number;
-  private energyPercent: number;
   private attentionPercent: number;
 
   // Memória curta espacial para evitar repetições e andar em círculos
@@ -137,7 +134,7 @@ export class CocoAutonomyEngine {
   private readonly blockedTargetUntil = new Map<string, number>();
 
   // Interativos Fase 1: convites do jogador (chamar / tocar no mundo).
-  // Convite, não ordem: cooldown anti-spam e descanso respeitado.
+  // Convite, não ordem: cooldown anti-spam.
   private lastPlayerCallAtSec = -100;
   private lastWorldNoticeAtSec = -100;
 
@@ -169,7 +166,6 @@ export class CocoAutonomyEngine {
     this.headingRad = options.initialPosition?.headingRad ?? 0.78;
 
     this.curiosityPercent = options.initialVitals?.curiosityPercent ?? 92;
-    this.energyPercent = options.initialVitals?.energyPercent ?? 76;
     this.attentionPercent = options.initialVitals?.attentionPercent ?? 92;
 
     this.progressCheckOrigin = { x: this.x, z: this.z };
@@ -182,11 +178,7 @@ export class CocoAutonomyEngine {
 
   public getSnapshot(): CocoAutonomySnapshot {
     const poseMode: CocoPoseMode =
-      this.behaviorState === 'resting'
-        ? 'rest'
-        : this.behaviorState === 'observing'
-          ? 'observe'
-          : 'walk';
+      this.behaviorState === 'observing' ? 'observe' : 'walk';
 
     return {
       x: this.x,
@@ -204,7 +196,6 @@ export class CocoAutonomyEngine {
       zoneLabel: this.zoneLabel,
       vitals: {
         curiosityPercent: Math.round(this.curiosityPercent),
-        energyPercent: Math.round(this.energyPercent),
         attentionPercent: Math.round(this.attentionPercent),
       },
       isCrossingBridge: isOnBridgeCorridor(this.x, this.z, 0.85),
@@ -220,8 +211,7 @@ export class CocoAutonomyEngine {
   /**
    * Jogador chamou o Coco (toque nele ou botão "Chamar Coco").
    * Ele olha pra câmera e cumprimenta; se estava a caminho de um lugar,
-   * pausa a caminhada e retoma depois. Descansando ou muito cansado,
-   * ele pede um minutinho em vez de obedecer na hora.
+   * pausa a caminhada e retoma depois.
    */
   public invitePlayerCall(cameraPoint: WorldPoint2D): {
     accepted: boolean;
@@ -231,15 +221,6 @@ export class CocoAutonomyEngine {
       return { accepted: false, thought: null };
     }
     this.lastPlayerCallAtSec = this.elapsedSec;
-
-    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
-      this.lookAtWorldPoint = { ...cameraPoint };
-      this.currentActionText = 'Descansando um pouquinho antes de continuar';
-      return {
-        accepted: false,
-        thought: 'Oi... só um minutinho, tô recarregando as patinhas. 🍃',
-      };
-    }
 
     const wasWalking =
       this.behaviorState === 'exploring' ||
@@ -308,7 +289,7 @@ export class CocoAutonomyEngine {
 
   /**
    * Jogador apontou um lugar do bosque ("olha aquilo ali!").
-   * Convite, não ordem: ele aceita se estiver curioso e com energia,
+   * Convite, não ordem: ele aceita se estiver curioso,
    * valida se dá pra chegar e recusa com honestidade se não der.
    */
   public inviteInvestigatePoint(
@@ -324,14 +305,6 @@ export class CocoAutonomyEngine {
     }
     this.lastInviteAtSec = this.elapsedSec;
 
-    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
-      this.lookAtWorldPoint = { ...point };
-      return {
-        accepted: false,
-        thought: 'Quero ver sim... mas agora tô recarregando as patinhas. Me mostra daqui a pouco? 🍃',
-        standPoint: null,
-      };
-    }
     if (this.curiosityPercent < 32) {
       this.lookAtWorldPoint = { ...point };
       return {
@@ -415,11 +388,6 @@ export class CocoAutonomyEngine {
     this.lastJazzNoticeAtSec = this.elapsedSec;
 
     const dist = Math.hypot(point.x - this.x, point.z - this.z);
-    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
-      return dist <= 9
-        ? 'Jazz baixinho... vou ouvir daqui, de olhinhos fechados. 🎷'
-        : null;
-    }
 
     const jazzTarget = this.navMap.interestTargets.find(
       (t) => t.id === 'cantinho-do-jazz',
@@ -435,7 +403,6 @@ export class CocoAutonomyEngine {
       this.currentActionText = 'Ouvindo jazz no cantinho da clareira';
       this.socialActivity = 'jazz';
       this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
-      this.energyPercent = clamp(this.energyPercent + 3, 18, 100);
       this.attentionPercent = clamp(this.attentionPercent + 4, 25, 100);
       this.emitEvent('jazz_listened', 'Esse som combina com o bosque. 🎷');
       return 'Esse som combina com o bosque. 🎷';
@@ -477,8 +444,6 @@ export class CocoAutonomyEngine {
       );
       if (
         robotTarget &&
-        this.behaviorState !== 'resting' &&
-        this.energyPercent >= 32 &&
         this.curiosityPercent >= 40
       ) {
         const route = this.navMap.buildRoute(
@@ -523,7 +488,7 @@ export class CocoAutonomyEngine {
 
   /**
    * Noite de verdade (Fase 2B): o botão dia/noite avisa a autonomia.
-   * À noite ele descansa mais fácil, observa por mais tempo e prefere
+   * À noite ele observa por mais tempo e prefere
    * cantinhos aconchegantes (cabana/mesa). Não prende ele: de dia volta
    * ao ritmo normal na hora.
    */
@@ -537,8 +502,7 @@ export class CocoAutonomyEngine {
 
   /**
    * Jogador tocou na mesa de desenho: convite pra ele ir desenhar.
-   * Convite, não ordem — descansando ou muito cansado, ele pede um
-   * minutinho; já desenhando, só avisa que tá no meio do desenho.
+   * Convite, não ordem — já desenhando, só avisa que tá no meio do desenho.
    */
   public inviteDrawAtTable(): { accepted: boolean; thought: string | null } {
     if (this.elapsedSec - this.lastDrawingInviteAtSec < 6) {
@@ -560,14 +524,6 @@ export class CocoAutonomyEngine {
         thought: 'Tô desenhando! Espera só eu assinar com a patinha. 🎨',
       };
     }
-    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
-      this.lookAtWorldPoint = { ...tableTarget.lookAtPoint };
-      return {
-        accepted: false,
-        thought: 'Quero desenhar sim... mas agora tô recarregando as patinhas. Daqui a pouco eu desenho. 🍃',
-      };
-    }
-
     const dist = Math.hypot(
       tableTarget.standPoint.x - this.x,
       tableTarget.standPoint.z - this.z,
@@ -634,9 +590,6 @@ export class CocoAutonomyEngine {
       case 'observing':
         this.stepObserving(dt);
         break;
-      case 'resting':
-        this.stepResting(dt);
-        break;
       case 'exploring':
       case 'approaching_interest':
         this.stepWalking(dt);
@@ -656,7 +609,6 @@ export class CocoAutonomyEngine {
     if (this.mind) {
       this.mind.tick(dt);
       this.mind.syncFromEngineVitals({
-        energyPercent: this.energyPercent,
         curiosityPercent: this.curiosityPercent,
         attentionPercent: this.attentionPercent,
       });
@@ -667,17 +619,12 @@ export class CocoAutonomyEngine {
 
   private stepObserving(dt: number): void {
     this.speedNormalized = Math.max(0, this.speedNormalized - dt * 4);
-    this.energyPercent = clamp(this.energyPercent + dt * 0.45, 18, 100);
     this.curiosityPercent = clamp(
       this.curiosityPercent + dt * (this.currentTarget ? 0.85 : 0.35),
       25,
       100,
     );
-    this.attentionPercent = clamp(
-      this.curiosityPercent * 0.7 + this.energyPercent * 0.3,
-      25,
-      100,
-    );
+    this.attentionPercent = clamp(this.curiosityPercent * 0.85 + 12, 25, 100);
 
     if (this.lookAtWorldPoint) {
       const targetHeading = Math.atan2(
@@ -695,22 +642,6 @@ export class CocoAutonomyEngine {
     }
   }
 
-  private stepResting(dt: number): void {
-    this.speedNormalized = Math.max(0, this.speedNormalized - dt * 5);
-    this.energyPercent = clamp(this.energyPercent + dt * 6.8, 18, 100);
-    this.curiosityPercent = clamp(this.curiosityPercent + dt * 0.15, 25, 100);
-    this.attentionPercent = clamp(
-      this.curiosityPercent * 0.65 + this.energyPercent * 0.35,
-      25,
-      100,
-    );
-    this.lookYawOffset = Math.sin(this.stateTimer * 0.55) * 0.12;
-
-    if (this.stateTimer >= this.stateDuration && this.energyPercent >= 62) {
-      this.cyclesSinceRest = 0;
-      this.pickNewDestination();
-    }
-  }
 
   private stepWalking(dt: number): void {
     const activeWaypoint = this.currentRoute[this.routeIndex];
@@ -719,16 +650,10 @@ export class CocoAutonomyEngine {
       return;
     }
 
-    // Consumo suave de energia ao caminhar
-    this.energyPercent = clamp(this.energyPercent - dt * 1.45, 16, 100);
     if (this.behaviorState === 'approaching_interest') {
       this.curiosityPercent = clamp(this.curiosityPercent + dt * 0.35, 25, 100);
     }
-    this.attentionPercent = clamp(
-      this.curiosityPercent * 0.68 + this.energyPercent * 0.32,
-      25,
-      100,
-    );
+    this.attentionPercent = clamp(this.curiosityPercent * 0.85 + 10, 25, 100);
 
     const dxToWp = activeWaypoint.x - this.x;
     const dzToWp = activeWaypoint.z - this.z;
@@ -1120,38 +1045,7 @@ export class CocoAutonomyEngine {
 
     this.resumingPreviousDestination = false;
 
-    // Alternar para descanso quando energia baixa ou após ciclos de exploração.
-    // A mente pode PRIORIZAR descanso (restPriority ~1 sem mente; com mente, leve e limitado).
-    const baseRestPriority = clamp(this.mind?.getAutonomyInfluence().restPriority ?? 1, 0.6, 1.4);
     const cognitiveGuidance = this.cognitiveBridge?.getAutonomyGuidance() ?? null;
-    const restPriority =
-      cognitiveGuidance?.preferRest && this.energyPercent <= 56
-        ? Math.max(baseRestPriority, 1.2)
-        : baseRestPriority;
-
-    let shouldRest: boolean;
-    if (cognitiveGuidance?.preferRest && this.energyPercent <= 56 && (this.cyclesSinceRest >= 1 || this.energyPercent <= 34)) {
-      shouldRest = true;
-    } else if (
-      cognitiveGuidance &&
-      !cognitiveGuidance.preferRest &&
-      cognitiveGuidance.priority >= 68 &&
-      this.energyPercent > 36 &&
-      this.cyclesSinceRest < 4
-    ) {
-      shouldRest = false;
-    } else {
-      shouldRest =
-        this.energyPercent <= 34 * restPriority ||
-        (this.cyclesSinceRest >= 3 && this.energyPercent <= 60 * restPriority && this.rng() < 0.72) ||
-        // À noite o soninho bate mais cedo.
-        (this.nightMode && this.cyclesSinceRest >= 2 && this.energyPercent <= 68 && this.rng() < 0.65);
-    }
-
-    if (shouldRest) {
-      this.enterRestingState();
-      return;
-    }
 
     if (
       cognitiveGuidance?.preferObserve &&
@@ -1168,18 +1062,6 @@ export class CocoAutonomyEngine {
     this.pickNewDestination();
   }
 
-  private enterRestingState(): void {
-    this.behaviorState = 'resting';
-    this.stateTimer = 0;
-    this.stateDuration = 5.5 + this.rng() * 3.0;
-    this.speedNormalized = 0;
-    this.currentTarget = null;
-    this.currentRoute = [];
-    this.lookAtWorldPoint = null;
-    this.lastArrivedTargetId = null;
-    this.currentActionText = 'Descansando em um cantinho tranquilo da clareira';
-    this.emitEvent('resting_started');
-  }
 
   private enterObservingState(
     arrivedAtInterest: boolean,
@@ -1214,14 +1096,12 @@ export class CocoAutonomyEngine {
         this.stateDuration = Math.max(this.stateDuration, 8);
         this.socialActivity = 'jazz';
         this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
-        this.energyPercent = clamp(this.energyPercent + 3, 18, 100);
         this.emitEvent('jazz_listened', this.currentTarget.thoughtHint);
       } else if (this.currentTarget.id === 'mesa-de-desenho') {
         // Desenhar leva um tempinho: senta, risca, assina.
         this.stateDuration = Math.max(this.stateDuration, 9 + this.rng() * 2);
         this.socialActivity = 'drawing';
         this.socialActivityUntilSec = this.elapsedSec + this.stateDuration;
-        this.energyPercent = clamp(this.energyPercent + 2, 18, 100);
         this.emitEvent('drawing_at_table', this.currentTarget.thoughtHint);
       } else if (this.currentTarget.id === 'robo-companheiro') {
         this.stateDuration = Math.max(this.stateDuration, 5.5);
@@ -1244,7 +1124,6 @@ export class CocoAutonomyEngine {
   }
 
   private pickNewDestination(): void {
-    this.cyclesSinceRest++;
     this.resumingPreviousDestination = false;
     this.recoveryAttemptsForLeg = 0;
     this.lookAtWorldPoint = null;
@@ -1414,8 +1293,8 @@ export class CocoAutonomyEngine {
         boost *= 1.15;
       }
       if (item.id === 'mesa-de-desenho') {
-        // Desenhar é descanso criativo: mais provável com energia média/baixa.
-        boost *= this.energyPercent <= 62 ? 1.5 : 1.05;
+        // Desenhar é um cantinho criativo que ele adora visitar.
+        boost *= 1.3;
       }
       if (this.nightMode && (item.id === 'cabana-troncos' || item.id === 'mesa-de-desenho')) {
         // À noite ele procura a lanterna da cabana e a mesa quietinha.
@@ -1473,7 +1352,6 @@ export class CocoAutonomyEngine {
       position: { x: this.x, y: this.y, z: this.z },
       vitals: {
         curiosityPercent: Math.round(this.curiosityPercent),
-        energyPercent: Math.round(this.energyPercent),
         attentionPercent: Math.round(this.attentionPercent),
       },
       defaultThoughtQuote,

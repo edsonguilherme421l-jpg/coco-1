@@ -2,7 +2,6 @@ import type { CocoBehaviorState } from './autonomy/types';
 
 export interface ExplorerVitals {
   curiosityPercent: number;
-  energyPercent: number;
   attentionPercent: number;
 }
 
@@ -55,6 +54,6 @@ export interface ThoughtBubbleState {
 export interface CharacterRigContract {
   rigId: string;
   initialPosition: { x: number; y: number; z: number };
-  initialAnimation: 'idle_observing' | 'walking' | 'resting' | 'collecting';
+  initialAnimation: 'idle_observing' | 'walking' | 'collecting';
   followCameraAnchorOffset: { x: number; y: number; z: number };
 }

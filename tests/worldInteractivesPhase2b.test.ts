@@ -195,7 +195,7 @@ async function main(): Promise<void> {
       navigationMap: new WorldNavigationMap(),
       seed: 7,
       initialPosition: { x: -2.4, z: 2.1, headingRad: 0.78 },
-      initialVitals: { curiosityPercent: 90, energyPercent: 85, attentionPercent: 90 },
+      initialVitals: { curiosityPercent: 90, attentionPercent: 90 },
     });
     for (let i = 0; i < 20; i++) engine.step(0.05);
     const invite = engine.inviteDrawAtTable();
