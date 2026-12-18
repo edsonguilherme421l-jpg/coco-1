@@ -1281,6 +1281,60 @@ export class CocoMind {
           importance: 30,
         });
       }
+      case 'player_invite_investigated': {
+        return this.recordExperience({
+          type: 'investigation',
+          description: event.targetLabel
+            ? `Investigou o lugar que você apontou: ${event.targetLabel}`
+            : 'Investigou um lugar apontado por você',
+          location: event.zoneLabel,
+          involvedObject: event.targetLabel ?? undefined,
+          involvedCharacter: 'Você',
+          intensity: 62,
+          importance: 66,
+          interestTopic: event.targetLabel ?? undefined,
+          effectOnMentalState: {
+            emotional: {
+              currentInterest: clampTrait(this.state.emotional.currentInterest + 4),
+              socialNeed: clampTrait(this.state.emotional.socialNeed - 4),
+            },
+          },
+        });
+      }
+      case 'robot_friendship': {
+        return this.recordExperience({
+          type: 'social',
+          description: 'Passou um tempo com o Robô da Clareira, seu amigo do bosque',
+          location: event.zoneLabel,
+          involvedCharacter: 'Robô da Clareira',
+          intensity: 56,
+          importance: 60,
+          interestTopic: 'Robô da Clareira',
+          effectOnMentalState: {
+            emotional: {
+              socialNeed: clampTrait(this.state.emotional.socialNeed - 6),
+              confidence: clampTrait(this.state.emotional.confidence + 2),
+            },
+          },
+        });
+      }
+      case 'jazz_listened': {
+        return this.recordExperience({
+          type: 'play',
+          description: 'Ouviu jazz baixinho no cantinho da clareira',
+          location: event.zoneLabel,
+          involvedObject: 'Gramofone do cantinho do jazz',
+          intensity: 48,
+          importance: 46,
+          interestTopic: 'Jazz na clareira',
+          effectOnMentalState: {
+            emotional: {
+              restNeed: clampTrait(this.state.emotional.restNeed - 3),
+              desireToPlay: clampTrait(this.state.emotional.desireToPlay + 2),
+            },
+          },
+        });
+      }
       case 'state_changed':
       default:
         return null;

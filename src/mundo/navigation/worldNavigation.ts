@@ -304,6 +304,8 @@ export class WorldNavigationMap {
       // Robô companheiro e quadro de campo na clareira oeste
       { id: 'robo-companheiro', kind: 'prop', x: -3.8, z: -1.8, radius: 0.52 },
       { id: 'quadro-de-campo', kind: 'prop', x: -5.5, z: -1.6, radius: 0.52 },
+      // Gramofone do cantinho do jazz (Fase 2A)
+      { id: 'cantinho-do-jazz', kind: 'prop', x: -4.6, z: 3.8, radius: 0.4 },
     ];
 
     if (natureLayout) {
@@ -408,6 +410,22 @@ export class WorldNavigationMap {
         thoughtHint:
           'Será que o robô também escuta o zumbido baixinho dos vagalumes ao entardecer?',
         weight: 1.35,
+      },
+      {
+        id: 'cantinho-do-jazz',
+        label: 'Cantinho do Jazz',
+        zoneLabel: 'Clareira Oeste • Cantinho do Jazz',
+        category: 'music',
+        standPoint: this.findNearestWalkableSpot(
+          { x: -3.8, z: 4.4 },
+          { x: -4.6, z: 3.8 },
+        ),
+        lookAtPoint: { x: -4.6, z: 3.8 },
+        arrivalRadius: 0.55,
+        observeActionText: 'Ouvindo jazz no cantinho da clareira',
+        approachActionText: 'Indo ouvir jazz no cantinho da clareira',
+        thoughtHint: 'Esse som combina com o bosque. 🎷',
+        weight: 1.2,
       },
       {
         id: 'quadro-de-campo',

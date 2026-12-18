@@ -31,6 +31,12 @@ export interface InteractiveEffectsSystem {
   spawnPetals: (point: THREE.Vector3, palette?: string[]) => void;
   spawnSparkles: (point: THREE.Vector3) => void;
   spawnRipple: (point: THREE.Vector3) => void;
+  /** Notinhas suaves subindo do gramofone do jazz. */
+  spawnMusicNotes: (point: THREE.Vector3) => void;
+  /** Marcador suave do lugar apontado (anel + luzinha de vagalume). */
+  showInviteMarker: (point: THREE.Vector3) => void;
+  hideInviteMarker: () => void;
+  isInviteMarkerVisible: () => boolean;
   update: (realDeltaSeconds: number) => void;
   dispose: () => void;
 }
@@ -124,6 +130,31 @@ export function buildInteractiveEffects(): InteractiveEffectsSystem {
   }
   let rippleCursor = 0;
 
+  // --- Marcador do convite (apontar um lugar) ---
+  const markerRingGeo = new THREE.RingGeometry(0.42, 0.56, 40);
+  const markerRingMat = new THREE.MeshBasicMaterial({
+    color: '#ffe9a8',
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const markerRing = new THREE.Mesh(markerRingGeo, markerRingMat);
+  markerRing.rotation.x = -Math.PI / 2;
+  markerRing.visible = false;
+  markerRing.name = 'MarcadorDoConvite';
+  const markerDotGeo = new THREE.SphereGeometry(0.09, 10, 8);
+  const markerDotMat = new THREE.MeshBasicMaterial({
+    color: '#fff3c4',
+    transparent: true,
+    opacity: 0.95,
+    depthWrite: false,
+  });
+  const markerDot = new THREE.Mesh(markerDotGeo, markerDotMat);
+  markerDot.visible = false;
+  group.add(markerRing, markerDot);
+  let markerAge = 0;
+
   return {
     group,
     spawnPetals: (point, palette = ['#f6c6d9', '#fff1d6', '#b7d99a', '#e88ca0']) => {
@@ -146,6 +177,21 @@ export function buildInteractiveEffects(): InteractiveEffectsSystem {
         ring.mesh.material.opacity = 0;
       }
     },
+    spawnMusicNotes: (point) => {
+      spawnBurst(point, 10, ['#ffe9a8', '#f6c6d9', '#b7d99a', '#fff3c4'], 0.22, 0.75, [1.6, 2.6]);
+    },
+    showInviteMarker: (point) => {
+      markerRing.position.set(point.x, point.y + 0.06, point.z);
+      markerDot.position.set(point.x, point.y + 0.42, point.z);
+      markerRing.visible = true;
+      markerDot.visible = true;
+      markerAge = 0;
+    },
+    hideInviteMarker: () => {
+      markerRing.visible = false;
+      markerDot.visible = false;
+    },
+    isInviteMarkerVisible: () => markerRing.visible,
     update: (realDeltaSeconds) => {
       const dt = Math.min(Math.max(realDeltaSeconds, 0), 0.08);
       if (dt <= 0) return;
@@ -187,12 +233,26 @@ export function buildInteractiveEffects(): InteractiveEffectsSystem {
         ring.mesh.scale.setScalar(0.35 + eased * 3.4);
         ring.mesh.material.opacity = 0.85 * (1 - t);
       }
+
+      if (markerRing.visible) {
+        markerAge += dt;
+        const pulse = 1 + Math.sin(markerAge * 4.2) * 0.16;
+        markerRing.scale.setScalar(pulse);
+        markerRingMat.opacity = 0.65 + Math.sin(markerAge * 4.2) * 0.25;
+        markerDot.position.y += Math.sin(markerAge * 3.1) * dt * 0.22;
+        const dotPulse = 1 + Math.sin(markerAge * 5.3) * 0.25;
+        markerDot.scale.setScalar(dotPulse);
+      }
     },
     dispose: () => {
       petalGeo.dispose();
       petalMat.dispose();
       rippleGeo.dispose();
       ripples.forEach((r) => r.mesh.material.dispose());
+      markerRingGeo.dispose();
+      markerRingMat.dispose();
+      markerDotGeo.dispose();
+      markerDotMat.dispose();
     },
   };
 }

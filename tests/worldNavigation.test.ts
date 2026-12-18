@@ -444,7 +444,7 @@ async function main(): Promise<void> {
           seed,
           onMilestoneEvent: (ev) => {
             if (ev.type === 'obstacle_rerouted') reroutes += 1;
-            if (ev.type === 'arrived_at_interest') arrivals += 1;
+            if (ev.type === 'arrived_at_interest' || ev.type === 'jazz_listened' || ev.type === 'robot_friendship' || ev.type === 'player_invite_investigated') arrivals += 1;
           },
         });
         for (let i = 0; i < 6000; i++) {

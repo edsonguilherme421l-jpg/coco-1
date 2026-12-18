@@ -11,6 +11,7 @@ import { buildTerrainAndRiver } from './builders/buildTerrainAndRiver';
 import { buildStructures } from './builders/buildStructures';
 import { buildDiscoveryBoard } from './builders/buildDiscoveryBoard';
 import { buildNature } from './builders/buildNature';
+import { buildJazzCorner, JAZZ_CORNER_POSITION } from './builders/buildJazzCorner';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
 import { ThirdPersonCameraController } from './camera/ThirdPersonCameraController';
@@ -37,10 +38,13 @@ import {
 import { buildInteractiveEffects } from './interactions/interactiveEffects';
 import {
   playCocoCall,
+  playInviteChime,
   playLanternClick,
   playLeafRustle,
+  playRobotBeeps,
   playWaterDrop,
 } from './interactions/interactionSounds';
+import { createJazzPlayer } from './interactions/jazzPlayer';
 
 const _projVec = new THREE.Vector3();
 const _cocoTargetVec = new THREE.Vector3();
@@ -214,6 +218,11 @@ export function WorldCanvas3D({
     const discoveryBoard = buildDiscoveryBoard(materials);
     const nature = buildNature(materials);
     const interactiveEffects = buildInteractiveEffects();
+    const jazzCorner = buildJazzCorner(materials);
+    const jazzPlayer = createJazzPlayer(() => {
+      // Acabou o tempo do jazz: gramofone desliga junto, sem religar sozinho.
+      if (jazzCorner.isPlaying()) jazzCorner.toggle();
+    });
     const coco = buildCocoPlaceholder();
     cocoSystemRef.current = coco;
 
@@ -241,6 +250,7 @@ export function WorldCanvas3D({
       structures.group,
       discoveryBoard.group,
       nature.group,
+      jazzCorner.group,
       coco.group,
       extrasGroup,
       interactiveEffects.group,
@@ -351,6 +361,8 @@ export function WorldCanvas3D({
       extrasGroup,
       nature.plantHitMesh,
       terrainAndRiver.riverMesh,
+      jazzCorner.group,
+      terrainAndRiver.group,
     ];
 
     interface CanvasHit {
@@ -378,6 +390,8 @@ export function WorldCanvas3D({
             cursor.name === 'CocoPersonagemProvisorio' ||
             cursor.name === 'PlantaInterativa' ||
             cursor.name === 'RiachoPoligonal' ||
+            cursor.name === 'CantinhoDoJazz' ||
+            cursor.name === 'TerrenoFloresta' ||
             cursor.name === 'LanternaDaCabana'
           ) {
             namedHits.push({ hit, name: cursor.name });
@@ -390,10 +404,12 @@ export function WorldCanvas3D({
       // A lanterna fica colada na parede da cabana: se o toque pegou nela
       // logo atrás da parede, ela ganha do clique genérico na cabana.
       const lanternHit = namedHits.find((n) => n.name === 'LanternaDaCabana');
+      const nonTerrain = namedHits.filter((n) => n.name !== 'TerrenoFloresta');
+      const first = nonTerrain[0] ?? namedHits[0];
       const chosen =
-        lanternHit && lanternHit.hit.distance <= namedHits[0].hit.distance + 1.1
+        lanternHit && lanternHit.hit.distance <= first.hit.distance + 1.1
           ? lanternHit
-          : namedHits[0];
+          : first;
       return {
         name: chosen.name,
         point: chosen.hit.point.clone(),
@@ -424,6 +440,108 @@ export function WorldCanvas3D({
       syncThought(
         autonomyEngine.noticeWorldInteraction({ x: point.x, z: point.z }, kind),
       );
+    };
+
+
+    // --- Fase 2A: apontar um lugar, jazz e robô amigo ---
+    let inviteMarkerHideAtMs = 0;
+    let inviteTargetId: string | null = null;
+    let robotRepertoireVariant = 0;
+    let robotRepertoireTimers: number[] = [];
+    let prevCocoTargetId: string | null = null;
+    let prevCocoBehavior = '';
+    let jazzNotesAccumulator = 0;
+
+    const labelForPoint = (point: THREE.Vector3, fallback: string): string => {
+      let bestLabel = fallback;
+      let bestDist = 3.6;
+      for (const target of navigationMap.interestTargets) {
+        const d = Math.hypot(
+          target.lookAtPoint.x - point.x,
+          target.lookAtPoint.z - point.z,
+        );
+        if (d < bestDist) {
+          bestDist = d;
+          bestLabel = target.label;
+        }
+      }
+      return bestLabel;
+    };
+
+    const inviteInvestigate = (point: THREE.Vector3, label: string) => {
+      if (!autonomyEngine) return null;
+      const markerPoint = point.clone();
+      markerPoint.y = Math.max(markerPoint.y, 0.05);
+      interactiveEffects.showInviteMarker(markerPoint);
+      const result = autonomyEngine.inviteInvestigatePoint(
+        { x: point.x, z: point.z },
+        label,
+      );
+      if (result.accepted) {
+        inviteTargetId = autonomyEngine.getSnapshot().currentTargetId;
+        inviteMarkerHideAtMs = performance.now() + 45000;
+        playInviteChime(liveStateRef.current.audioEnabled);
+        interactiveEffects.spawnSparkles(markerPoint.clone().setY(markerPoint.y + 0.4));
+      } else {
+        inviteTargetId = null;
+        // Recusa gentil: marcador some rapidinho, sem insistir.
+        inviteMarkerHideAtMs = performance.now() + (result.thought ? 1600 : 0);
+        if (!result.thought) interactiveEffects.hideInviteMarker();
+      }
+      if (result.thought) syncThought(result.thought);
+      return result;
+    };
+
+    const playRobotRepertoire = () => {
+      robotRepertoireVariant += 1;
+      playRobotBeeps(liveStateRef.current.audioEnabled, robotRepertoireVariant);
+      interactiveEffects.spawnSparkles(new THREE.Vector3(-3.8, 1.5, -1.8));
+      if (robotActions.length > 1) {
+        // Repertório: acena, dança um pouquinho e volta ao descanso.
+        const waveIdx = Math.min(1, robotActions.length - 1);
+        const danceIdx = Math.min(2, robotActions.length - 1);
+        const sequence = [waveIdx, danceIdx, 0];
+        robotRepertoireTimers.forEach((t) => window.clearTimeout(t));
+        robotRepertoireTimers = sequence.map((actionIdx, step) =>
+          window.setTimeout(() => {
+            if (isDisposed || robotActions.length === 0) return;
+            const prevAction = robotActions[robotActiveActionIdx];
+            robotActiveActionIdx = actionIdx % robotActions.length;
+            const nextAction = robotActions[robotActiveActionIdx];
+            nextAction.reset().play();
+            if (prevAction !== nextAction) {
+              prevAction.crossFadeTo(nextAction, 0.35, true);
+            }
+          }, step * 1700),
+        );
+      }
+    };
+
+    const toggleJazz = () => {
+      const playing = jazzCorner.toggle();
+      const audioOn = liveStateRef.current.audioEnabled;
+      if (playing) {
+        jazzPlayer.start(audioOn);
+        const pos = jazzCorner.getWorldPosition(new THREE.Vector3());
+        interactiveEffects.spawnMusicNotes(pos);
+        if (autonomyEngine) {
+          syncThought(
+            autonomyEngine.noticeJazzCorner(
+              { x: JAZZ_CORNER_POSITION.x, z: JAZZ_CORNER_POSITION.z },
+              true,
+            ),
+          );
+        }
+      } else {
+        jazzPlayer.stop();
+        if (autonomyEngine) {
+          autonomyEngine.noticeJazzCorner(
+            { x: JAZZ_CORNER_POSITION.x, z: JAZZ_CORNER_POSITION.z },
+            false,
+          );
+        }
+      }
+      return playing;
     };
 
     const callCoco = () => {
@@ -462,6 +580,10 @@ export function WorldCanvas3D({
           interactiveEffects.spawnPetals(tapped.position);
           playLeafRustle(audioOn);
           noticeInteraction(tapped.position, 'plant');
+          inviteInvestigate(
+            tapped.position,
+            labelForPoint(tapped.position, 'uma plantinha do bosque'),
+          );
         }
         return;
       }
@@ -471,6 +593,7 @@ export function WorldCanvas3D({
         interactiveEffects.spawnRipple(ripplePoint);
         playWaterDrop(audioOn);
         noticeInteraction(ripplePoint, 'river');
+        inviteInvestigate(ripplePoint, 'a margem do riacho');
         return;
       }
       if (hit.name === 'LanternaDaCabana') {
@@ -496,14 +619,24 @@ export function WorldCanvas3D({
         selectPoiRef.current('poi-ponte');
         return;
       }
+      if (hit.name === 'CantinhoDoJazz') {
+        toggleJazz();
+        return;
+      }
       if (hit.name === 'RoboCompanheiroGlb') {
-        if (robotActions.length > 1) {
-          const prevAction = robotActions[robotActiveActionIdx];
-          robotActiveActionIdx = (robotActiveActionIdx + 1) % robotActions.length;
-          const nextAction = robotActions[robotActiveActionIdx];
-          nextAction.reset().play();
-          prevAction.crossFadeTo(nextAction, 0.35, true);
+        playRobotRepertoire();
+        if (autonomyEngine) {
+          syncThought(
+            autonomyEngine.noticeRobotInteraction({ x: -3.8, z: -1.8 }),
+          );
         }
+        return;
+      }
+      if (hit.name === 'TerrenoFloresta') {
+        inviteInvestigate(
+          hit.point,
+          labelForPoint(hit.point, 'um cantinho do bosque'),
+        );
         return;
       }
       if (hit.name === 'CocoPersonagemProvisorio') {
@@ -668,6 +801,49 @@ export function WorldCanvas3D({
       // Balanço das plantas e efeitos seguem o relógio real (até pausado).
       nature.update(simElapsed, realDelta);
       interactiveEffects.update(realDelta);
+      jazzCorner.update(simElapsed, realDelta);
+      if (jazzCorner.isPlaying()) {
+        // Respeita o botão de áudio: desligou, o jazz para; religou, volta.
+        if (liveStateRef.current.audioEnabled && !jazzPlayer.isPlaying()) {
+          jazzPlayer.start(true);
+        } else if (!liveStateRef.current.audioEnabled && jazzPlayer.isPlaying()) {
+          jazzPlayer.stop();
+        }
+        jazzNotesAccumulator += realDelta;
+        if (jazzNotesAccumulator >= 1.4) {
+          jazzNotesAccumulator = 0;
+          interactiveEffects.spawnMusicNotes(
+            jazzCorner.getWorldPosition(new THREE.Vector3()),
+          );
+        }
+      }
+      if (
+        interactiveEffects.isInviteMarkerVisible() &&
+        inviteMarkerHideAtMs > 0 &&
+        performance.now() > inviteMarkerHideAtMs
+      ) {
+        interactiveEffects.hideInviteMarker();
+        inviteTargetId = null;
+      }
+      // Chegou no robô por conta própria: repertório de boas-vindas.
+      if (
+        cocoPose.currentTargetId === 'robo-companheiro' &&
+        cocoPose.behaviorState === 'observing' &&
+        !(prevCocoTargetId === 'robo-companheiro' && prevCocoBehavior === 'observing')
+      ) {
+        playRobotRepertoire();
+      }
+      // Investigou o lugar apontado: marcador se despede depois da cena.
+      if (
+        inviteTargetId &&
+        cocoPose.currentTargetId === inviteTargetId &&
+        cocoPose.behaviorState === 'observing' &&
+        inviteMarkerHideAtMs > performance.now() + 6000
+      ) {
+        inviteMarkerHideAtMs = performance.now() + 5000;
+      }
+      prevCocoTargetId = cocoPose.currentTargetId;
+      prevCocoBehavior = cocoPose.behaviorState;
       structures.update(simElapsed, nightFactor);
       const isStudyingAtBoard =
         cocoPose.currentTargetId === 'quadro-de-campo' ||
@@ -990,6 +1166,33 @@ export function WorldCanvas3D({
           const x = getRiverCenterX(z);
           return { ...project(x, 0.12, z), world: [x, 0.12, z] };
         },
+        snapshot: () => autonomyEngine?.getSnapshot() ?? null,
+        focusPoint: (x: number, z: number, distance = 9) => {
+          cameraController.setMode('orbit');
+          cameraController.focusOnPoint(new THREE.Vector3(x, 0.6, z), distance);
+        },
+        pointAt: (x: number, z: number, label = 'um cantinho do bosque') =>
+          inviteInvestigate(new THREE.Vector3(x, 0.1, z), label),
+        groundScreenPos: (x: number, z: number) => ({
+          ...project(x, 0.1, z),
+          world: [x, 0.1, z],
+        }),
+        toggleJazz,
+        isJazzPlaying: () => jazzCorner.isPlaying(),
+        jazzScreenPos: () => {
+          const pos = jazzCorner.getWorldPosition(new THREE.Vector3());
+          return { ...project(pos.x, pos.y, pos.z), world: pos.toArray() };
+        },
+        robotInteract: () => {
+          playRobotRepertoire();
+          const thought = autonomyEngine?.noticeRobotInteraction({ x: -3.8, z: -1.8 }) ?? null;
+          if (thought) syncThought(thought);
+          return thought;
+        },
+        robotScreenPos: () => ({
+          ...project(-3.8, 1.2, -1.8),
+          world: [-3.8, 1.2, -1.8],
+        }),
         rippleAt: (x: number, z: number) => {
           const point = new THREE.Vector3(x, 0.12, z);
           interactiveEffects.spawnRipple(point);
@@ -1022,6 +1225,9 @@ export function WorldCanvas3D({
       cameraController.dispose();
       unregisterCallCoco();
       callCocoRef.current = null;
+      robotRepertoireTimers.forEach((t) => window.clearTimeout(t));
+      jazzPlayer.dispose();
+      jazzCorner.dispose();
       interactiveEffects.dispose();
       controllerRef.current = null;
       cocoSystemRef.current = null;

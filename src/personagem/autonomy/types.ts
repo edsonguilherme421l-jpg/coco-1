@@ -34,7 +34,9 @@ export type InterestCategory =
   | 'companion'
   | 'fieldboard'
   | 'river'
-  | 'flora';
+  | 'flora'
+  | 'music'
+  | 'player_invite';
 
 export interface WorldInterestTarget {
   id: string;
@@ -74,13 +76,20 @@ export interface CocoAutonomySnapshot {
   zoneLabel: string;
   vitals: CocoVitalsSnapshot;
   isCrossingBridge: boolean;
+  /** Atividade social/musical atual (Fase 2A), pra renderização e HUD. */
+  socialActivity: 'none' | 'jazz' | 'robot' | 'investigating_invite';
+  /** Nível de amizade com o Robô da Clareira (0..5). */
+  robotFriendshipLevel: number;
 }
 
 export type CocoAutonomyEventType =
   | 'state_changed'
   | 'arrived_at_interest'
   | 'resting_started'
-  | 'obstacle_rerouted';
+  | 'obstacle_rerouted'
+  | 'player_invite_investigated'
+  | 'robot_friendship'
+  | 'jazz_listened';
 
 export interface CocoAutonomyEvent {
   type: CocoAutonomyEventType;

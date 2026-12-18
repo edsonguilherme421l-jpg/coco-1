@@ -103,3 +103,39 @@ export function playCocoCall(enabled: boolean): void {
   tone(ctx, 1046, 1318, 0.16, 0.04, 'sine');
   tone(ctx, 1318, 1568, 0.2, 0.04, 'sine', 0.15);
 }
+
+/** Bipzinhos curtos e variados do Robô da Clareira. */
+export function playRobotBeeps(enabled: boolean, variant = 0): void {
+  const ctx = getContext(enabled);
+  if (!ctx) return;
+  const patterns: Array<Array<[number, number]>> = [
+    [
+      [880, 0],
+      [1174, 0.13],
+      [880, 0.26],
+    ],
+    [
+      [659, 0],
+      [880, 0.12],
+      [1046, 0.24],
+      [1318, 0.38],
+    ],
+    [
+      [1046, 0],
+      [784, 0.14],
+      [1046, 0.28],
+    ],
+  ];
+  const pattern = patterns[Math.abs(variant) % patterns.length];
+  for (const [freq, offset] of pattern) {
+    tone(ctx, freq, freq * 1.02, 0.11, 0.028, 'square', offset);
+  }
+}
+
+/** Somzinho suave de convite aceito (apontar um lugar). */
+export function playInviteChime(enabled: boolean): void {
+  const ctx = getContext(enabled);
+  if (!ctx) return;
+  tone(ctx, 784, 988, 0.18, 0.032, 'sine');
+  tone(ctx, 988, 1175, 0.24, 0.028, 'sine', 0.13);
+}
