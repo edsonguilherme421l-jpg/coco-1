@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { MAX_INVENTORY_SLOTS } from '../../../personagem/cocoData';
 import { useSimulation } from '../../../simulacao/SimulationContext';
 import {
@@ -6,6 +6,8 @@ import {
   DISCOVERY_CARD_RARITY_LABELS,
   type DiscoveryCardRarity,
 } from '../../../personagem/vida/cocoVidaPropria';
+import type { DiscoveryCard } from '../../../personagem/vida/cocoVidaPropria';
+import { CocoSketch } from '../../components/CocoSketch';
 
 const RARITY_STYLES: Record<DiscoveryCardRarity, string> = {
   comum: 'border-outline-variant/35 bg-surface-container-lowest',
@@ -16,6 +18,7 @@ const RARITY_STYLES: Record<DiscoveryCardRarity, string> = {
 
 export function SacolaPanel() {
   const { state, selectInventoryItem } = useSimulation();
+  const [openCard, setOpenCard] = useState<DiscoveryCard | null>(null);
   const { inventory, selectedInventoryItemId, memoryGraph, researchNotes } = state;
   const emptySlotsCount = Math.max(0, MAX_INVENTORY_SLOTS - inventory.length);
   const cards = useMemo(
@@ -122,6 +125,21 @@ export function SacolaPanel() {
                 aria-label={`Cartão ${card.number}: ${card.title}, ${DISCOVERY_CARD_RARITY_LABELS[card.rarity]}`}
                 className={`p-3 rounded-xl border flex flex-col gap-1 ${RARITY_STYLES[card.rarity]}`}
               >
+                <button
+                  type="button"
+                  onClick={() => setOpenCard(card)}
+                  className="cursor-pointer rounded-lg overflow-hidden border border-outline-variant/30"
+                  aria-label={`Ver desenho e quadro de pesquisa de ${card.title}`}
+                >
+                  <CocoSketch
+                    theme={card.sketchTheme}
+                    seed={card.sketchSeed}
+                    title={card.title}
+                    rarity={card.rarity}
+                    cardNumber={card.number}
+                    className="w-full h-auto block"
+                  />
+                </button>
                 <div className="flex items-center justify-between gap-2 text-[11px]">
                   <span className="font-mono tabular-nums font-semibold text-on-surface-variant">
                     Nº {String(card.number).padStart(3, '0')}
@@ -149,6 +167,71 @@ export function SacolaPanel() {
           </div>
         )}
       </div>
+
+      {openCard && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 overflow-y-auto"
+          role="dialog"
+          aria-label={`Quadro de pesquisa: ${openCard.title}`}
+          onClick={() => setOpenCard(null)}
+        >
+          <article
+            className="w-full max-w-md rounded-2xl border border-outline-variant/40 bg-[#f6efdb] p-4 shadow-xl my-auto"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <CocoSketch
+              theme={openCard.sketchTheme}
+              seed={openCard.sketchSeed}
+              title={openCard.title}
+              rarity={openCard.rarity}
+              cardNumber={openCard.number}
+              className="w-full h-auto block rounded-lg"
+            />
+            {openCard.research ? (
+              <div className="mt-3 flex flex-col gap-2 text-left">
+                <h3 className="font-title-sm text-[15px] text-on-surface">
+                  Quadro de pesquisa
+                </h3>
+                <p className="font-body-sm text-[13px] italic text-on-surface-variant">
+                  “{openCard.research.question}”
+                </p>
+                <ul className="flex flex-col gap-1">
+                  {openCard.research.clues.map((clue) => (
+                    <li
+                      key={clue}
+                      className="font-body-sm text-[12.5px] leading-relaxed text-on-surface-variant bg-white/40 border border-outline-variant/25 rounded-lg px-2.5 py-1.5 rotate-[-0.4deg]"
+                    >
+                      📌 {clue}
+                    </li>
+                  ))}
+                </ul>
+                <p className="font-body-sm text-[13px] leading-relaxed text-on-surface">
+                  <strong>Conclusão dele:</strong> {openCard.research.conclusion}
+                </p>
+                <p className="font-body-sm text-[12.5px] italic text-secondary">
+                  Ainda quero descobrir: {openCard.research.openQuestion}
+                </p>
+              </div>
+            ) : (
+              <p className="font-body-sm text-[13px] leading-relaxed text-on-surface-variant mt-3">
+                {openCard.description}
+              </p>
+            )}
+            <div className="flex items-end justify-between mt-4">
+              <span className="font-body-sm text-[12px] text-on-surface-variant italic">
+                — Coco 🐾
+              </span>
+              <button
+                type="button"
+                onClick={() => setOpenCard(null)}
+                className="px-3 py-1.5 rounded-full bg-primary text-on-primary font-label-sm text-[12px] cursor-pointer"
+              >
+                Fechar
+              </button>
+            </div>
+          </article>
+        </div>
+      )}
     </div>
   );
 }

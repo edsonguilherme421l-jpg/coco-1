@@ -20,6 +20,11 @@ import type {
   CocoResearchNote,
 } from '../mind/types';
 import type { CognitiveThought } from '../cognitive/types';
+import {
+  sketchSeedFor,
+  sketchThemeFor,
+  type SketchTheme,
+} from './cocoPesquisa';
 
 // ---------------------------------------------------------------------------
 // Interesses do Coco (tempero leve, determinístico por dia/cartão)
@@ -63,6 +68,17 @@ export interface DiscoveryCard {
   topic: string;
   /** Tempero ocasional (desenho/jazz/jogos/PC); só em alguns cartões. */
   flavor?: string;
+  /** Tema do desenho rabiscado deste cartão. */
+  sketchTheme: SketchTheme;
+  /** Semente do desenho: mesmo cartão, mesmo desenho pra sempre. */
+  sketchSeed: number;
+  /** Quadro de pesquisa, quando o cartão nasceu de uma pesquisa dele. */
+  research?: {
+    question: string;
+    clues: string[];
+    conclusion: string;
+    openQuestion: string;
+  };
 }
 
 const CARD_NODE_TYPES = new Set([
@@ -103,6 +119,7 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
     title: string;
     description: string;
     topic: string;
+    research?: DiscoveryCard['research'];
     score: number;
     reason: string;
     createdAt: string;
@@ -144,6 +161,16 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
       title: note.title,
       description: note.conclusion ?? note.mainQuestion,
       topic: note.topic || 'pesquisa',
+      research:
+        note.evidence.length > 0 || note.conclusion
+          ? {
+              question: note.mainQuestion,
+              clues: [...note.evidence, ...note.observations].slice(0, 5),
+              conclusion: note.conclusion ?? 'Ainda estou juntando as pistas.',
+              openQuestion:
+                note.openGaps[0] ?? 'O que mais esse assunto esconde?',
+            }
+          : undefined,
       score,
       reason: concluded
         ? `pesquisa concluída com ${evidenceCount} pistas`
@@ -169,6 +196,9 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
       rarityReason: draft.reason,
       topic: draft.topic,
       flavor: cardFlavor(number),
+      sketchTheme: sketchThemeFor(`${draft.title} ${draft.topic}`),
+      sketchSeed: sketchSeedFor(draft.sourceId, draft.title),
+      research: draft.research,
     };
   });
 }

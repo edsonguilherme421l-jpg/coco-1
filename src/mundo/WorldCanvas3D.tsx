@@ -35,6 +35,20 @@ import {
   type LastDrawingRecord,
 } from '../personagem/vida/cocoFase2b';
 import { DISCOVERY_CARD_RARITY_LABELS } from '../personagem/vida/cocoVidaPropria';
+import {
+  buildResearchBoard,
+  loadPesquisaSave,
+  markBoardBuilt,
+  markSubjectChosen,
+  pickRandomResearchSubject,
+  savePesquisaSave,
+  sketchSeedFor,
+  sketchThemeFor,
+  type PesquisaSave,
+  type ResearchBoard,
+  type ResearchSubject,
+} from '../personagem/vida/cocoPesquisa';
+import { CocoSketch } from '../interface/components/CocoSketch';
 import { INITIAL_INVENTORY_ITEMS, MAX_INVENTORY_SLOTS } from '../personagem/cocoData';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
@@ -536,6 +550,14 @@ export function WorldCanvas3D({
     let prevCircadianPhase = liveStateRef.current.circadianPhase;
     let wasDrawingVisit = false;
 
+    // --- Ciclo de pesquisa aleatória: escolhe, vai lá, desenha, quadro ---
+    let pesquisaSave: PesquisaSave = loadPesquisaSave();
+    let researchPhase: 'idle' | 'going' | 'observing' | 'to-table' = 'idle';
+    let researchSubject: ResearchSubject | null = null;
+    let pendingBoard: ResearchBoard | null = null;
+    let researchObserveUntilMs = 0;
+    let nextResearchAtMs = performance.now() + 25000;
+
     const fase2bInventory = () => [
       ...HIDDEN_ITEMS.filter((item) => collectedItems.has(item.id)).map(
         hiddenItemToInventoryItem,
@@ -580,6 +602,58 @@ export function WorldCanvas3D({
 
     const completeDrawing = (choice: DrawingChoice) => {
       drawingInProgress = false;
+      // Fim do ciclo de pesquisa: desenho + quadro viram nota do caderno
+      // (que já persiste e já vira cartão do álbum com o mesmo desenho).
+      if (pendingBoard) {
+        const board = pendingBoard;
+        pendingBoard = null;
+        researchPhase = 'idle';
+        researchSubject = null;
+        nextResearchAtMs = performance.now() + 150000;
+        const note = cocoMind.createResearchNote({
+          title: board.title,
+          mainQuestion: board.question,
+          topic: board.title,
+          curiosityReason: 'Curiosidade aleatória dele, pesquisando o bosque por conta própria.',
+          status: 'concluida',
+          targetId: null,
+          observations: board.clues,
+          evidence: board.clues,
+          knownFacts: [board.conclusion],
+          openGaps: [board.openQuestion],
+          suggestedBy: 'coco',
+        });
+        // Semente alinhada ao cartão do álbum: mesmo desenho nos dois.
+        board.seed = sketchSeedFor(note.id, note.title);
+        const built = markBoardBuilt(pesquisaSave, board);
+        pesquisaSave = built.save;
+        savePesquisaSave(pesquisaSave);
+        const cards = currentDiscoveryCards(
+          memoryRepoFor2b?.getState().nodes ?? [],
+          cocoMind.getResearchNotes(),
+        );
+        const cardNumber = cards.find((c) => c.sourceId === note.id)?.number;
+        const record: LastDrawingRecord = {
+          kind: 'nova-descoberta',
+          title: board.title,
+          description: board.conclusion,
+          rarity: board.rarity,
+          cardNumber,
+          drawnAtIso: new Date().toISOString(),
+          sketchTheme: board.theme,
+          sketchSeed: board.seed,
+          researchBoard: board,
+        };
+        fase2bSave = { ...fase2bSave, lastDrawing: record };
+        saveFase2bSave(fase2bSave);
+        const pos = drawingTable.getWorldPosition(new THREE.Vector3());
+        interactiveEffects.spawnSparkles(pos);
+        setDrawingOverlayRef.current(record);
+        syncFase2bToHud(
+          `Pesquisa pronta! Desenhei ${board.title} e montei o quadro com as pistas. 🔎🎨`,
+        );
+        return;
+      }
       const node = buildDrawingNode(choice);
       if (node && memoryRepoFor2b) {
         memoryRepoFor2b.addNode(node);
@@ -613,6 +687,10 @@ export function WorldCanvas3D({
         cardNumber,
         flavor: choice.card?.flavor,
         drawnAtIso: new Date().toISOString(),
+        sketchTheme: choice.card?.sketchTheme ?? sketchThemeFor(choice.title),
+        sketchSeed:
+          choice.card?.sketchSeed ??
+          sketchSeedFor(`rabisco-${choice.title}`, choice.title),
       };
       fase2bSave = { ...fase2bSave, lastDrawing: record };
       saveFase2bSave(fase2bSave);
@@ -645,6 +723,47 @@ export function WorldCanvas3D({
           drawingInProgress = false;
         }
       }, 4600);
+    };
+
+    const startRandomResearch = () => {
+      if (!autonomyEngine || researchPhase !== 'idle') return false;
+      const subject = pickRandomResearchSubject(pesquisaSave);
+      const result = autonomyEngine.startResearchVisit(
+        subject.targetId,
+        subject.title,
+      );
+      if (!result.accepted) {
+        nextResearchAtMs = performance.now() + 30000;
+        return false;
+      }
+      pesquisaSave = markSubjectChosen(pesquisaSave, subject.id);
+      savePesquisaSave(pesquisaSave);
+      researchSubject = subject;
+      researchPhase = 'going';
+      if (result.thought) syncThought(result.thought);
+      return true;
+    };
+
+    const finishResearchObservation = () => {
+      if (!researchSubject || !autonomyEngine) return;
+      const snap = autonomyEngine.getSnapshot();
+      const timesBefore = pesquisaSave.boards.filter(
+        (b) => b.subjectId === researchSubject!.id,
+      ).length;
+      pendingBoard = buildResearchBoard(
+        researchSubject,
+        {
+          isNight: liveStateRef.current.circadianPhase === 'night',
+          collectedItemIds: [...collectedItems],
+          robotFriendship: snap.robotFriendshipLevel,
+        },
+        timesBefore,
+      );
+      researchPhase = 'to-table';
+      syncThought(
+        `Juntei as pistas de ${researchSubject.placeLabel}! Agora vou desenhar e montar o quadro. 🎨`,
+      );
+      autonomyEngine.inviteDrawAtTable();
     };
 
     const openDrawingOverlay = () => {
@@ -1123,6 +1242,45 @@ export function WorldCanvas3D({
         startDrawingSession();
       }
       wasDrawingVisit = isDrawingNow;
+      // Ciclo de pesquisa aleatória no loop.
+      if (!paused && autonomyEngine) {
+        const nowMs = performance.now();
+        if (
+          researchPhase === 'idle' &&
+          nowMs >= nextResearchAtMs &&
+          (cocoPose.behaviorState === 'observing' ||
+            cocoPose.behaviorState === 'exploring') &&
+          cocoPose.currentTargetId !== 'mesa-de-desenho'
+        ) {
+          startRandomResearch();
+        } else if (
+          researchPhase === 'going' &&
+          researchSubject &&
+          cocoPose.currentTargetId === researchSubject.targetId &&
+          cocoPose.behaviorState === 'observing'
+        ) {
+          researchPhase = 'observing';
+          researchObserveUntilMs = nowMs + 8000;
+          syncThought(
+            `Cheguei! Observando ${researchSubject.placeLabel} de perto... 👀`,
+          );
+        } else if (
+          researchPhase === 'observing' &&
+          nowMs >= researchObserveUntilMs
+        ) {
+          finishResearchObservation();
+        } else if (
+          researchPhase === 'to-table' &&
+          !isDrawingNow &&
+          cocoPose.behaviorState === 'observing' &&
+          cocoPose.currentTargetId !== 'mesa-de-desenho'
+        ) {
+          // Ele se distraiu no caminho: convida de novo, sem forçar.
+          autonomyEngine.inviteDrawAtTable();
+          researchPhase = 'to-table';
+          researchObserveUntilMs = nowMs + 20000;
+        }
+      }
       if (!paused) {
         for (const def of HIDDEN_ITEMS) {
           if (collectedItems.has(def.id)) continue;
@@ -1516,6 +1674,13 @@ export function WorldCanvas3D({
         tapDrawingTable,
         inviteDraw: () => autonomyEngine?.inviteDrawAtTable() ?? null,
         lastDrawing: () => fase2bSave.lastDrawing,
+        startResearch: () => startRandomResearch(),
+        researchState: () => ({
+          phase: researchPhase,
+          subject: researchSubject?.id ?? null,
+          boards: pesquisaSave.boards.length,
+          lastBoard: pesquisaSave.boards[pesquisaSave.boards.length - 1] ?? null,
+        }),
         collectedItems: () => [...collectedItems],
         hiddenItemScreenPos: (itemId: string) => {
           const pos = hiddenItems.getWorldPosition(itemId, new THREE.Vector3());
@@ -1941,7 +2106,7 @@ export function WorldCanvas3D({
           onClick={() => setDrawingOverlay(null)}
         >
           <article
-            className="w-full max-w-sm rounded-2xl border border-outline-variant/40 bg-[#f6efdb] p-5 shadow-xl rotate-[-0.6deg]"
+            className="w-full max-w-sm max-h-[92dvh] overflow-y-auto rounded-2xl border border-outline-variant/40 bg-[#f6efdb] p-5 shadow-xl rotate-[-0.6deg]"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-2 text-[11px] text-on-surface-variant">
@@ -1961,6 +2126,40 @@ export function WorldCanvas3D({
             <h3 className="font-title-sm text-[18px] text-on-surface mt-2 leading-snug">
               {drawingOverlay.title}
             </h3>
+            {drawingOverlay.sketchTheme && drawingOverlay.sketchSeed !== undefined && (
+              <CocoSketch
+                theme={drawingOverlay.sketchTheme}
+                seed={drawingOverlay.sketchSeed}
+                title={drawingOverlay.title}
+                rarity={drawingOverlay.rarity ?? 'comum'}
+                cardNumber={drawingOverlay.cardNumber}
+                animate
+                className="w-full h-auto block rounded-lg mt-2 border border-outline-variant/30"
+              />
+            )}
+            {drawingOverlay.researchBoard && (
+              <div className="mt-3 flex flex-col gap-2 max-h-[38vh] overflow-y-auto pr-1">
+                <p className="font-body-sm text-[13px] italic text-on-surface-variant">
+                  “{drawingOverlay.researchBoard.question}”
+                </p>
+                {drawingOverlay.researchBoard.clues.map((clue) => (
+                  <p
+                    key={clue}
+                    className="font-body-sm text-[12.5px] leading-relaxed text-on-surface-variant bg-white/40 border border-outline-variant/25 rounded-lg px-2.5 py-1.5 rotate-[-0.4deg]"
+                  >
+                    📌 {clue}
+                  </p>
+                ))}
+                <p className="font-body-sm text-[13px] leading-relaxed text-on-surface">
+                  <strong>Conclusão dele:</strong>{' '}
+                  {drawingOverlay.researchBoard.conclusion}
+                </p>
+                <p className="font-body-sm text-[12.5px] italic text-secondary">
+                  Ainda quero descobrir:{' '}
+                  {drawingOverlay.researchBoard.openQuestion}
+                </p>
+              </div>
+            )}
             {drawingOverlay.rarity && (
               <p className="font-label-sm text-[12px] text-primary mt-0.5">
                 {DISCOVERY_CARD_RARITY_LABELS[drawingOverlay.rarity]}

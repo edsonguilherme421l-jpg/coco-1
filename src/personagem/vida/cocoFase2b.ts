@@ -21,6 +21,7 @@ import {
   type DiscoveryCardRarity,
 } from './cocoVidaPropria';
 import type { CocoResearchNote } from '../mind/types';
+import type { ResearchBoard, SketchTheme } from './cocoPesquisa';
 
 // ---------------------------------------------------------------------------
 // Itens escondidos colecionáveis (finitos e honestos)
@@ -133,6 +134,11 @@ export interface LastDrawingRecord {
   cardNumber?: number;
   flavor?: string;
   drawnAtIso: string;
+  /** Desenho rabiscado deste registro (tema + semente guardada). */
+  sketchTheme?: SketchTheme;
+  sketchSeed?: number;
+  /** Quadro de pesquisa, quando o desenho nasceu de uma pesquisa dele. */
+  researchBoard?: ResearchBoard;
 }
 
 export interface Fase2bSave {
