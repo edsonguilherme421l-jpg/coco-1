@@ -60,7 +60,7 @@ export function buildEnvironment(
   scene.add(rimLight);
 
   // Partículas discretas (pólen diurno / vaga-lumes dourados à noite)
-  const fireflyCount = 46;
+  const fireflyCount = 78;
   const fireflyGeo = new THREE.BufferGeometry();
   const fireflyPositions = new Float32Array(fireflyCount * 3);
   const fireflyBase: Array<{ x: number; y: number; z: number; speed: number; phase: number }> = [];
@@ -157,28 +157,46 @@ export function buildEnvironment(
         THREE.MathUtils.lerp(12, -10, currentNightFactor),
       );
       keyLight.color.copy(dayKeyColor).lerp(nightKeyColor, currentNightFactor);
-      keyLight.intensity = THREE.MathUtils.lerp(1.65, 0.65, currentNightFactor);
+      keyLight.intensity = THREE.MathUtils.lerp(1.65, 0.22, currentNightFactor);
 
       hemiLight.color.copy(dayHemiSky).lerp(nightHemiSky, currentNightFactor);
       hemiLight.groundColor
         .copy(dayHemiGround)
         .lerp(nightHemiGround, currentNightFactor);
-      hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.42, currentNightFactor);
+      hemiLight.intensity = THREE.MathUtils.lerp(0.85, 0.16, currentNightFactor);
+      // Noite de verdade: preenchimento também dorme, sem apagar o bosque.
+      rimLight.intensity = THREE.MathUtils.lerp(0.45, 0.08, currentNightFactor);
+      // O mapa de ambiente (reflexos) também escurece, senão ele segura
+      // o bosque claro mesmo com as luzes baixas.
+      scene.environmentIntensity = THREE.MathUtils.lerp(
+        1,
+        0.1,
+        currentNightFactor,
+      );
 
-      renderer.toneMappingExposure =
+      const baseExposure =
         filterPreset === 'warm-sunlight'
           ? 1.18
           : filterPreset === 'firefly-glow'
             ? 1.06
             : 1.08;
+      // À noite a exposição baixa de leve: escuro de verdade, mas legível
+      // no celular (lanterna e vagalumes seguram os pontos de luz).
+      renderer.toneMappingExposure = THREE.MathUtils.lerp(
+        baseExposure,
+        0.88,
+        currentNightFactor,
+      );
 
       // Vagalumes visíveis sutilmente perto do riacho de dia e intensos à noite
       const baseFireflyOpacity =
         filterPreset === 'firefly-glow' ? 0.85 : 0.35;
       fireflyMat.opacity =
-        THREE.MathUtils.lerp(baseFireflyOpacity, 0.96, currentNightFactor) *
-        (0.84 + Math.sin(elapsedTime * 3.1) * 0.16);
-      fireflyMat.size = THREE.MathUtils.lerp(0.32, 0.56, currentNightFactor);
+        THREE.MathUtils.lerp(baseFireflyOpacity, 1.0, currentNightFactor) *
+        (0.86 + Math.sin(elapsedTime * 3.1) * 0.14);
+      // Noite de verdade: vagalumes maiores e bem acesos (pontinhos leves,
+      // sem luz dinâmica pesada — continua leve no celular).
+      fireflyMat.size = THREE.MathUtils.lerp(0.32, 0.72, currentNightFactor);
 
       const pos = fireflyGeo.attributes.position as THREE.BufferAttribute;
       for (let i = 0; i < fireflyCount; i++) {

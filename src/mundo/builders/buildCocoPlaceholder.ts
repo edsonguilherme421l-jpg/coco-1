@@ -10,7 +10,9 @@ export interface CocoRenderPose {
   lookYawOffset: number;
   poseMode: CocoPoseMode;
   speedNormalized: number;
-  socialActivity?: 'none' | 'jazz' | 'robot' | 'investigating_invite';
+  socialActivity?: 'none' | 'jazz' | 'robot' | 'investigating_invite' | 'drawing';
+  /** Noite de verdade: olhinhos sonolentos à noite. */
+  isNight?: boolean;
 }
 
 export interface CocoCharacterSystem {
@@ -279,6 +281,24 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
         headPivot.rotation.y = pose?.lookYawOffset ?? 0;
         headPivot.rotation.x = 0.04;
         tail.rotation.y = Math.sin(elapsedTime * 4.2) * 0.24;
+      } else if (pose?.socialActivity === 'drawing') {
+        // Desenhando na mesa: sentadinho, inclinado pro papel, patinha
+        // riscando em vaivém e corpinho balançando como quem capricha.
+        const scribble = Math.sin(elapsedTime * 7.3);
+        bodyRoot.position.y = THREE.MathUtils.lerp(bodyRoot.position.y, -0.08, 0.15);
+        bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0.22, 0.15);
+        bodyRoot.rotation.z = Math.sin(elapsedTime * 2.1) * 0.05;
+        legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, -1.05, 0.15);
+        legPivots[1].rotation.x = THREE.MathUtils.lerp(legPivots[1].rotation.x, -1.05, 0.15);
+        armPivots[0].rotation.x = -0.85 + scribble * 0.28;
+        armPivots[1].rotation.x = THREE.MathUtils.lerp(armPivots[1].rotation.x, -0.55, 0.15);
+        torso.scale.y = 1.14 + Math.sin(elapsedTime * 3.6) * 0.018;
+        headPivot.rotation.y = Math.sin(elapsedTime * 1.7) * 0.14;
+        headPivot.rotation.x = 0.34 + Math.sin(elapsedTime * 7.3) * 0.03;
+        tail.rotation.y = Math.sin(elapsedTime * 2.6) * 0.18;
+        eyeMeshes.forEach((eye) => {
+          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 0.8, 0.15);
+        });
       } else if (pose?.socialActivity === 'jazz') {
         // Ouvindo jazz: balança no ritmo, olhinhos fechados.
         const sway = Math.sin(elapsedTime * 2.4);
@@ -302,7 +322,7 @@ export function buildCocoPlaceholder(): CocoCharacterSystem {
         bodyRoot.rotation.x = THREE.MathUtils.lerp(bodyRoot.rotation.x, 0, 0.2);
         bodyRoot.rotation.z = THREE.MathUtils.lerp(bodyRoot.rotation.z, 0, 0.2);
         eyeMeshes.forEach((eye) => {
-          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, 1, 0.18);
+          eye.scale.y = THREE.MathUtils.lerp(eye.scale.y, pose?.isNight ? 0.55 : 1, 0.18);
         });
 
         legPivots[0].rotation.x = THREE.MathUtils.lerp(legPivots[0].rotation.x, 0.06, 0.2);

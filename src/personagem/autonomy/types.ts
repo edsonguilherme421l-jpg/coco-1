@@ -35,6 +35,7 @@ export type InterestCategory =
   | 'river'
   | 'flora'
   | 'music'
+  | 'drawing'
   | 'player_invite';
 
 export interface WorldInterestTarget {
@@ -75,7 +76,9 @@ export interface CocoAutonomySnapshot {
   vitals: CocoVitalsSnapshot;
   isCrossingBridge: boolean;
   /** Atividade social/musical atual (Fase 2A), pra renderização e HUD. */
-  socialActivity: 'none' | 'jazz' | 'robot' | 'investigating_invite';
+  socialActivity: 'none' | 'jazz' | 'robot' | 'investigating_invite' | 'drawing';
+  /** Noite de verdade (Fase 2B): ele fica mais quieto e sonolento. */
+  isNight: boolean;
   /** Nível de amizade com o Robô da Clareira (0..5). */
   robotFriendshipLevel: number;
 }
@@ -86,7 +89,8 @@ export type CocoAutonomyEventType =
   | 'obstacle_rerouted'
   | 'player_invite_investigated'
   | 'robot_friendship'
-  | 'jazz_listened';
+  | 'jazz_listened'
+  | 'drawing_at_table';
 
 export interface CocoAutonomyEvent {
   type: CocoAutonomyEventType;

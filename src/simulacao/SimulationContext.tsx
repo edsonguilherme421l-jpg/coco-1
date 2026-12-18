@@ -292,6 +292,7 @@ export function SimulationProvider({ children }: { children: ReactNode }) {
         memoryEvolutionHistory: payload.memoryEvolutionHistory ?? prev.memoryEvolutionHistory,
         operationalHistory: payload.operationalHistory ?? prev.operationalHistory,
         recentGraphPulse: payload.graphPulse ?? prev.recentGraphPulse,
+        inventory: payload.inventory ?? prev.inventory,
       };
     });
   }, []);
