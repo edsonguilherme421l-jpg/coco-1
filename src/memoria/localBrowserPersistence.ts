@@ -167,3 +167,43 @@ export function saveLocalChatHistory(turns: readonly ChatTurnBubble[]): void {
     // Best-effort sem interromper conversa
   }
 }
+
+/**
+ * Zera os dados locais do Coco neste navegador (memória, mente, conversa,
+ * itens escondidos e última visita), voltando aos nós iniciais na próxima
+ * abertura. Não toca na conta nem nos dados salvos na nuvem (Supabase):
+ * quem estiver logado pode ver a memória da conta voltar ao recarregar.
+ * Retorna quantas chaves foram apagadas.
+ */
+export function clearLocalCocoData(
+  storageOverride?: Pick<Storage, 'length' | 'key' | 'removeItem'> | null,
+): number {
+  const storage = storageOverride ?? getSafeStorage();
+  if (!storage) return 0;
+  const knownKeys = [
+    LOCAL_GRAPH_STORAGE_KEY,
+    LOCAL_RUNTIME_STORAGE_KEY,
+    LOCAL_CHAT_HISTORY_STORAGE_KEY,
+    'coco.local.fase2b.v1',
+    'coco.local.vida.lastSeenAt.v1',
+  ];
+  const keysToRemove = new Set<string>(knownKeys);
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (key && key.startsWith('coco.local.')) keysToRemove.add(key);
+    }
+  } catch {
+    // segue só com as chaves conhecidas
+  }
+  let removed = 0;
+  for (const key of keysToRemove) {
+    try {
+      storage.removeItem(key);
+      removed += 1;
+    } catch {
+      // best-effort
+    }
+  }
+  return removed;
+}

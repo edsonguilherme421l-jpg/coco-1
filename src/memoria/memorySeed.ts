@@ -61,6 +61,7 @@ export const INITIAL_MEMORY_NODES: MemoryNode[] = [
     timestampLabel: '09:35',
     importance: 0.78,
     tags: ['exploração', 'reflexo', 'autoconsciência'],
+    metadata: {},
     createdAt: BASE_ISO,
   },
   {

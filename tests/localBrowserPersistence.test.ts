@@ -8,6 +8,7 @@ import {
   LOCAL_CHAT_HISTORY_STORAGE_KEY,
   LOCAL_GRAPH_STORAGE_KEY,
   LOCAL_RUNTIME_STORAGE_KEY,
+  clearLocalCocoData,
   loadLocalChatHistory,
   loadLocalMemoryGraph,
   loadLocalRuntime,
@@ -255,6 +256,24 @@ async function main(): Promise<void> {
       assertEq(restored[0].sender, 'player', 'preservou remetente jogador');
       assertEq(restored[1].knowledgeBasis, 'unknown', 'preservou base epistêmica');
       assertEq(loadLocalRuntime(), null, 'não contaminou coco.local.runtime.v1');
+    });
+  });
+
+  await test('zerar a memória apaga só as chaves locais do Coco', () => {
+    withMockWindowStorage((store) => {
+      store.set(LOCAL_GRAPH_STORAGE_KEY, '{}');
+      store.set(LOCAL_RUNTIME_STORAGE_KEY, '{}');
+      store.set(LOCAL_CHAT_HISTORY_STORAGE_KEY, '{}');
+      store.set('coco.local.fase2b.v1', '{}');
+      store.set('coco.local.vida.lastSeenAt.v1', 'ontem');
+      store.set('outro-app.chave', 'fica');
+      const removed = clearLocalCocoData();
+      assert(removed >= 5, 'apagou as chaves locais do Coco');
+      assert(!store.has(LOCAL_GRAPH_STORAGE_KEY), 'grafo local apagado');
+      assert(!store.has(LOCAL_RUNTIME_STORAGE_KEY), 'mente local apagada');
+      assert(!store.has(LOCAL_CHAT_HISTORY_STORAGE_KEY), 'conversa local apagada');
+      assert(store.has('outro-app.chave'), 'não tocou em chave de outro app');
+      assertEq(loadLocalMemoryGraph(), null, 'próxima abertura volta aos nós iniciais');
     });
   });
 

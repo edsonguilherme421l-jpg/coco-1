@@ -1,7 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useSimulation } from '../../../simulacao/SimulationContext';
 import { getSupabaseConfigStatus } from '../../../servicos/supabaseConfig';
 import { useAuth } from '../../auth/AuthProvider';
+import { clearLocalCocoData } from '../../../memoria/localBrowserPersistence';
 
 const FILTER_LABELS: Record<string, string> = {
   natural: 'Luz Natural',
@@ -39,6 +40,12 @@ export function OpcoesPanel() {
 
   const supabaseStatus = useMemo(() => getSupabaseConfigStatus(), []);
   const { isAuthenticated, signOut } = useAuth();
+  const [confirmingReset, setConfirmingReset] = useState(false);
+
+  const handleResetMemory = () => {
+    clearLocalCocoData();
+    window.location.reload();
+  };
 
   return (
     <div className="flex flex-col gap-3.5">
@@ -214,6 +221,49 @@ export function OpcoesPanel() {
                   Limpar
                 </button>
               </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Memória local */}
+      <div className="flex flex-col gap-1.5">
+        <span className="font-label-sm text-[11px] text-on-surface-variant">
+          Memória do Coco neste navegador
+        </span>
+        {!confirmingReset ? (
+          <button
+            type="button"
+            onClick={() => setConfirmingReset(true)}
+            className="min-h-[42px] px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-[12px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <span className="material-symbols-outlined text-[18px]">restart_alt</span>
+            <span>Zerar a memória</span>
+          </button>
+        ) : (
+          <div className="p-3 rounded-xl bg-surface-container-lowest border border-outline-variant/40 flex flex-col gap-2">
+            <p className="font-body-sm text-[12px] text-on-surface">
+              Apagar as memórias, a conversa e os itens guardados neste navegador?
+              O Coco volta às 12 memórias iniciais. Isso não apaga sua conta
+              {isAuthenticated
+                ? ' — mas, logado, a memória salva na nuvem pode voltar ao recarregar.'
+                : '.'}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmingReset(false)}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-surface-container hover:bg-surface-container-high text-on-surface font-label-md text-[12px] cursor-pointer transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleResetMemory}
+                className="min-h-[40px] px-3 py-2 rounded-xl bg-error text-on-error font-label-md text-[12px] cursor-pointer hover:opacity-95 transition-opacity"
+              >
+                Sim, zerar
+              </button>
             </div>
           </div>
         )}

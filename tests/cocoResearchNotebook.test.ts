@@ -247,8 +247,8 @@ async function main(): Promise<void> {
     );
     assert(updated.linkedMemoryNodeIds.length >= 1, 'vincula ID real do grafo de memória');
     assert(
-      result.intention !== null && result.intention.targetId === 'ponte-riacho',
-      'planeja observação no mundo 3D para verificar a anotação sem bloquear movimento',
+      result.intention !== null && result.intention.targetId === 'quadro-de-campo',
+      'vai ao Quadro retomar o estudo da anotação sem bloquear movimento',
     );
   });
 

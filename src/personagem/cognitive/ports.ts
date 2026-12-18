@@ -1140,9 +1140,42 @@ export class LocalRuleBasedIntelligence implements CocoCentralIntelligencePort {
         (boardNeed.reason === 'paused_study' &&
           (activeInvestigations.length === 0 || cycleKind === 'deep')))
     ) {
+      const boardNote = boardNeed.noteId
+        ? researchNotes.find((n) => n.id === boardNeed.noteId)
+        : undefined;
+      const boardNode = boardNote
+        ? findMatchingMemoryNode(boardNote.topic, [
+            ...memoryContext.relatedNodes,
+            ...memoryContext.neighborNodes,
+          ])
+        : null;
       return {
         thoughtText: boardNeed.thoughtText,
         thoughtSignature: `board-need:${boardNeed.reason}:${boardNeed.noteId ?? boardNeed.investigationId ?? boardNeed.topic}`,
+        hypothesis: boardNote
+          ? boardNode
+            ? `Ao reler "${boardNote.title}" no Quadro, notei possível ligação com "${boardNode.title}".`
+            : `Posso testar essa dúvida observando "${boardNote.topic}" de perto.`
+          : undefined,
+        researchNoteAction: boardNote
+          ? {
+              mode: 'study' as const,
+              noteId: boardNote.id,
+              topic: boardNote.topic,
+              knownFact: boardNode
+                ? `Lembrança conectada: ${boardNode.title}`
+                : undefined,
+              hypothesis: boardNode
+                ? `Ao reler "${boardNote.title}" no Quadro, notei possível ligação com "${boardNode.title}".`
+                : `Posso testar essa dúvida observando "${boardNote.topic}" de perto.`,
+              openGap: `Confirmar "${boardNote.mainQuestion}" com nova observação em campo.`,
+              nextStatus:
+                boardNote.evidence.length >= 1
+                  ? ('aguardando_evidencias' as const)
+                  : ('aguardando_observacao' as const),
+              targetId: boardNote.targetId,
+            }
+          : undefined,
         intention: {
           type: 'investigate_target',
           summary: boardNeed.summary,

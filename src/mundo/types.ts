@@ -22,7 +22,8 @@ export type PointOfInterestCategory =
   | 'shelter'
   | 'bridge'
   | 'water'
-  | 'character';
+  | 'character'
+  | 'fieldboard';
 
 export interface PointOfInterest {
   id: string;

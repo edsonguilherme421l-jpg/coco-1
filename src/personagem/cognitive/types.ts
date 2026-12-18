@@ -357,6 +357,7 @@ export interface CentralReasoningResponse {
     targetId?: string | null;
     topicHint?: string;
     zoneHint?: string;
+    investigationId?: string;
     expiresAfterCycles?: number;
     allowRevisit?: boolean;
   };
