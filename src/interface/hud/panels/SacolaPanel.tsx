@@ -1,10 +1,31 @@
+import { useMemo } from 'react';
 import { MAX_INVENTORY_SLOTS } from '../../../personagem/cocoData';
 import { useSimulation } from '../../../simulacao/SimulationContext';
+import {
+  buildDiscoveryCards,
+  DISCOVERY_CARD_RARITY_LABELS,
+  type DiscoveryCardRarity,
+} from '../../../personagem/vida/cocoVidaPropria';
+
+const RARITY_STYLES: Record<DiscoveryCardRarity, string> = {
+  comum: 'border-outline-variant/35 bg-surface-container-lowest',
+  incomum: 'border-secondary/40 bg-secondary-fixed/25',
+  raro: 'border-primary/45 bg-primary-fixed/30',
+  tesouro: 'border-tertiary/55 bg-tertiary-fixed/30',
+};
 
 export function SacolaPanel() {
   const { state, selectInventoryItem } = useSimulation();
-  const { inventory, selectedInventoryItemId } = state;
+  const { inventory, selectedInventoryItemId, memoryGraph, researchNotes } = state;
   const emptySlotsCount = Math.max(0, MAX_INVENTORY_SLOTS - inventory.length);
+  const cards = useMemo(
+    () =>
+      buildDiscoveryCards({
+        memoryNodes: memoryGraph.nodes,
+        researchNotes,
+      }),
+    [memoryGraph.nodes, researchNotes],
+  );
 
   return (
     <div className="flex flex-col gap-3">
@@ -73,6 +94,60 @@ export function SacolaPanel() {
             </span>
           </div>
         ))}
+      </div>
+
+      {/* Álbum de cartões de descoberta colecionáveis */}
+      <div className="flex flex-col gap-2 pt-1">
+        <div className="flex items-center justify-between text-[12px] text-on-surface-variant">
+          <span className="font-title-sm text-[13px] text-on-surface">
+            Álbum de cartões de descoberta
+          </span>
+          <span className="font-mono tabular-nums font-semibold text-on-surface">
+            {cards.length} {cards.length === 1 ? 'cartão' : 'cartões'}
+          </span>
+        </div>
+        <p className="font-body-sm text-[11.5px] text-on-surface-variant">
+          Cada descoberta de verdade do Coco vira um cartão numerado. A raridade
+          vem da importância na memória e das pistas juntadas — sem sorteio.
+        </p>
+        {cards.length === 0 ? (
+          <p className="font-body-sm text-[12px] text-on-surface-variant bg-surface-container/40 border border-dashed border-outline-variant rounded-xl px-3 py-2.5">
+            Ainda nenhum cartão. Quando o Coco descobrir algo novo, ele aparece aqui.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {cards.map((card) => (
+              <article
+                key={card.sourceId}
+                aria-label={`Cartão ${card.number}: ${card.title}, ${DISCOVERY_CARD_RARITY_LABELS[card.rarity]}`}
+                className={`p-3 rounded-xl border flex flex-col gap-1 ${RARITY_STYLES[card.rarity]}`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-mono tabular-nums font-semibold text-on-surface-variant">
+                    Nº {String(card.number).padStart(3, '0')}
+                  </span>
+                  <span className="font-label-sm text-primary">
+                    {DISCOVERY_CARD_RARITY_LABELS[card.rarity]}
+                  </span>
+                </div>
+                <h3 className="font-title-sm text-[14px] text-on-surface leading-snug">
+                  {card.title}
+                </h3>
+                <p className="font-body-sm text-[12px] leading-relaxed text-on-surface-variant">
+                  {card.description}
+                </p>
+                <p className="font-body-sm text-[11px] text-outline">
+                  {card.topic} · {card.rarityReason}
+                </p>
+                {card.flavor && (
+                  <p className="font-body-sm text-[11.5px] italic text-secondary">
+                    {card.flavor}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );
