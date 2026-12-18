@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useSimulation } from '../simulacao/SimulationContext';
 import { WORLD_3D_ADAPTER_SPEC } from './worldData';
@@ -14,7 +14,7 @@ import { buildNature } from './builders/buildNature';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
 import { buildEnvironment } from './environment/buildEnvironment';
 import { ThirdPersonCameraController } from './camera/ThirdPersonCameraController';
-import { getTerrainHeight } from './terrain/terrainMath';
+import { getRiverCenterX, getTerrainHeight } from './terrain/terrainMath';
 import { WorldNavigationMap } from './navigation/worldNavigation';
 import { CocoAutonomyEngine } from '../personagem/autonomy/cocoAutonomyEngine';
 import {
@@ -30,7 +30,17 @@ import {
   InMemoryTelemetryPersistence,
   LocalRuleBasedCognitiveAdvisor,
 } from '../servicos/aiMemoryHooks';
-import { registerWorldSnapshotProvider } from '../servicos/worldRuntimeBridge';
+import {
+  registerCallCocoProvider,
+  registerWorldSnapshotProvider,
+} from '../servicos/worldRuntimeBridge';
+import { buildInteractiveEffects } from './interactions/interactiveEffects';
+import {
+  playCocoCall,
+  playLanternClick,
+  playLeafRustle,
+  playWaterDrop,
+} from './interactions/interactionSounds';
 
 const _projVec = new THREE.Vector3();
 const _cocoTargetVec = new THREE.Vector3();
@@ -103,6 +113,14 @@ export function WorldCanvas3D({
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const controllerRef = useRef<ThirdPersonCameraController | null>(null);
   const cocoSystemRef = useRef<CocoCharacterSystem | null>(null);
+  const callCocoRef = useRef<(() => void) | null>(null);
+  const [reactionText, setReactionText] = useState<string | null>(null);
+  const reactionTimerRef = useRef<number | null>(null);
+  const showReactionRef = useRef((text: string) => {
+    setReactionText(text);
+    if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = window.setTimeout(() => setReactionText(null), 4200);
+  });
 
   // Refs para projeção 3D -> 2D sem causar re-render React por frame
   const cocoBadgeRef = useRef<HTMLDivElement | null>(null);
@@ -114,6 +132,7 @@ export function WorldCanvas3D({
     speed,
     circadianPhase,
     cameraFilter,
+    audioEnabled: state.audioEnabled,
     selectedPoiId: state.selectedPoiId,
     pointsOfInterest: world.pointsOfInterest,
   });
@@ -123,6 +142,7 @@ export function WorldCanvas3D({
     speed,
     circadianPhase,
     cameraFilter,
+    audioEnabled: state.audioEnabled,
     selectedPoiId: state.selectedPoiId,
     pointsOfInterest: world.pointsOfInterest,
   };
@@ -193,6 +213,7 @@ export function WorldCanvas3D({
     const structures = buildStructures(materials);
     const discoveryBoard = buildDiscoveryBoard(materials);
     const nature = buildNature(materials);
+    const interactiveEffects = buildInteractiveEffects();
     const coco = buildCocoPlaceholder();
     cocoSystemRef.current = coco;
 
@@ -222,6 +243,7 @@ export function WorldCanvas3D({
       nature.group,
       coco.group,
       extrasGroup,
+      interactiveEffects.group,
     );
 
     // Carregamento assíncrono dos GLBs reais disponíveis em public/assets/models/
@@ -317,7 +339,9 @@ export function WorldCanvas3D({
       return renderer.domElement.toDataURL('image/png');
     });
 
-    // Raycasting para clique direto nos marcos 3D
+    // Raycasting para clique/toque direto nos marcos e interativos 3D.
+    // Alvos leves: proxies de planta, malha do rio e grupos já existentes —
+    // nada de raycast na vegetação instanciada inteira a cada movimento.
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
     const clickableTargets: THREE.Object3D[] = [
@@ -325,55 +349,154 @@ export function WorldCanvas3D({
       discoveryBoard.group,
       coco.group,
       extrasGroup,
+      nature.plantHitMesh,
+      terrainAndRiver.riverMesh,
     ];
 
-    const resolveClickableHit = (clientX: number, clientY: number): string | null => {
+    interface CanvasHit {
+      name: string;
+      point: THREE.Vector3;
+      instanceId?: number;
+    }
+
+    const resolveClickableHit = (clientX: number, clientY: number): CanvasHit | null => {
       const rect = renderer.domElement.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return null;
       pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
       const hits = raycaster.intersectObjects(clickableTargets, true);
-      if (hits.length === 0) return null;
-      let cursor: THREE.Object3D | null = hits[0].object;
-      while (cursor) {
-        if (
-          cursor.name === 'CabanaDosTroncos' ||
-          cursor.name === 'PonteDoRiacho' ||
-          cursor.name === 'QuadroDeDescobertas' ||
-          cursor.name === 'RoboCompanheiroGlb' ||
-          cursor.name === 'CocoPersonagemProvisorio'
-        ) {
-          return cursor.name;
+      const namedHits: Array<{ hit: THREE.Intersection; name: string }> = [];
+      for (const hit of hits) {
+        let cursor: THREE.Object3D | null = hit.object;
+        while (cursor) {
+          if (
+            cursor.name === 'CabanaDosTroncos' ||
+            cursor.name === 'PonteDoRiacho' ||
+            cursor.name === 'QuadroDeDescobertas' ||
+            cursor.name === 'RoboCompanheiroGlb' ||
+            cursor.name === 'CocoPersonagemProvisorio' ||
+            cursor.name === 'PlantaInterativa' ||
+            cursor.name === 'RiachoPoligonal' ||
+            cursor.name === 'LanternaDaCabana'
+          ) {
+            namedHits.push({ hit, name: cursor.name });
+            break;
+          }
+          cursor = cursor.parent;
         }
-        cursor = cursor.parent;
       }
-      return null;
+      if (namedHits.length === 0) return null;
+      // A lanterna fica colada na parede da cabana: se o toque pegou nela
+      // logo atrás da parede, ela ganha do clique genérico na cabana.
+      const lanternHit = namedHits.find((n) => n.name === 'LanternaDaCabana');
+      const chosen =
+        lanternHit && lanternHit.hit.distance <= namedHits[0].hit.distance + 1.1
+          ? lanternHit
+          : namedHits[0];
+      return {
+        name: chosen.name,
+        point: chosen.hit.point.clone(),
+        instanceId: chosen.hit.instanceId,
+      };
     };
 
+    const syncThought = (thought: string | null) => {
+      if (!thought) return;
+      showReactionRef.current(thought);
+      if (!autonomyEngine) return;
+      const snap = autonomyEngine.getSnapshot();
+      syncAutonomyStateRef.current({
+        behaviorState: snap.behaviorState,
+        behaviorLabel: snap.behaviorLabel,
+        currentActionText: snap.currentActionText,
+        zoneLabel: snap.zoneLabel,
+        vitals: snap.vitals,
+        thoughtQuote: thought,
+      });
+    };
+
+    const noticeInteraction = (
+      point: THREE.Vector3,
+      kind: 'plant' | 'river' | 'lantern',
+    ) => {
+      if (!autonomyEngine) return;
+      syncThought(
+        autonomyEngine.noticeWorldInteraction({ x: point.x, z: point.z }, kind),
+      );
+    };
+
+    const callCoco = () => {
+      selectPoiRef.current(null);
+      setCameraModeRef.current('follow');
+      coco.getTargetWorldPosition(_cocoTargetVec);
+      cameraController.setMode('follow', _cocoTargetVec);
+      if (!autonomyEngine) return;
+      const result = autonomyEngine.invitePlayerCall({
+        x: camera.position.x,
+        z: camera.position.z,
+      });
+      if (result.thought) {
+        playCocoCall(liveStateRef.current.audioEnabled);
+        syncThought(result.thought);
+      }
+    };
+    callCocoRef.current = callCoco;
+    const unregisterCallCoco = registerCallCocoProvider(callCoco);
+
     const handlePointerMove = (event: MouseEvent) => {
-      const hitName = resolveClickableHit(event.clientX, event.clientY);
-      renderer.domElement.style.cursor = hitName ? 'pointer' : 'grab';
+      const hit = resolveClickableHit(event.clientX, event.clientY);
+      renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
     };
 
     const handleCanvasClick = (event: MouseEvent) => {
+      // Toque que arrastou a câmera não dispara interativo.
       if (cameraController.wasDragGesture()) return;
-      const hitName = resolveClickableHit(event.clientX, event.clientY);
-      if (!hitName) return;
-      if (hitName === 'QuadroDeDescobertas') {
+      const hit = resolveClickableHit(event.clientX, event.clientY);
+      if (!hit) return;
+      const audioOn = liveStateRef.current.audioEnabled;
+
+      if (hit.name === 'PlantaInterativa' && hit.instanceId !== undefined) {
+        const tapped = nature.pokePlant(hit.instanceId);
+        if (tapped) {
+          interactiveEffects.spawnPetals(tapped.position);
+          playLeafRustle(audioOn);
+          noticeInteraction(tapped.position, 'plant');
+        }
+        return;
+      }
+      if (hit.name === 'RiachoPoligonal') {
+        const ripplePoint = hit.point.clone();
+        ripplePoint.y += 0.07;
+        interactiveEffects.spawnRipple(ripplePoint);
+        playWaterDrop(audioOn);
+        noticeInteraction(ripplePoint, 'river');
+        return;
+      }
+      if (hit.name === 'LanternaDaCabana') {
+        const turnedOn = structures.toggleLantern();
+        playLanternClick(audioOn, turnedOn);
+        if (turnedOn) {
+          const lanternPos = structures.getLanternWorldPosition(new THREE.Vector3());
+          interactiveEffects.spawnSparkles(lanternPos);
+        }
+        noticeInteraction(hit.point, 'lantern');
+        return;
+      }
+      if (hit.name === 'QuadroDeDescobertas') {
         selectPoiRef.current('poi-quadro');
         openDiscoveryBoardRef.current();
         return;
       }
-      if (hitName === 'CabanaDosTroncos') {
+      if (hit.name === 'CabanaDosTroncos') {
         selectPoiRef.current('poi-cabana');
         return;
       }
-      if (hitName === 'PonteDoRiacho') {
+      if (hit.name === 'PonteDoRiacho') {
         selectPoiRef.current('poi-ponte');
         return;
       }
-      if (hitName === 'RoboCompanheiroGlb') {
+      if (hit.name === 'RoboCompanheiroGlb') {
         if (robotActions.length > 1) {
           const prevAction = robotActions[robotActiveActionIdx];
           robotActiveActionIdx = (robotActiveActionIdx + 1) % robotActions.length;
@@ -383,11 +506,8 @@ export function WorldCanvas3D({
         }
         return;
       }
-      if (hitName === 'CocoPersonagemProvisorio') {
-        selectPoiRef.current(null);
-        setCameraModeRef.current('follow');
-        coco.getTargetWorldPosition(_cocoTargetVec);
-        cameraController.setMode('follow', _cocoTargetVec);
+      if (hit.name === 'CocoPersonagemProvisorio') {
+        callCoco();
       }
     };
     renderer.domElement.addEventListener('mousemove', handlePointerMove);
@@ -517,7 +637,6 @@ export function WorldCanvas3D({
           cognitiveEngine.resume();
         }
         terrainAndRiver.update(simElapsed);
-        nature.update(simElapsed);
         robotMixer?.update(worldDelta);
         cocoPose = engine.step(worldDelta);
 
@@ -546,6 +665,9 @@ export function WorldCanvas3D({
           });
         }
       }
+      // Balanço das plantas e efeitos seguem o relógio real (até pausado).
+      nature.update(simElapsed, realDelta);
+      interactiveEffects.update(realDelta);
       structures.update(simElapsed, nightFactor);
       const isStudyingAtBoard =
         cocoPose.currentTargetId === 'quadro-de-campo' ||
@@ -822,6 +944,60 @@ export function WorldCanvas3D({
 
     void startAutonomyAfterMindReady();
 
+    // Ponte de captura só em dev: permite às capturas de conferência
+    // disparar os interativos e projetar pontos 3D pra tela.
+    if (import.meta.env.DEV) {
+      const project = (x: number, y: number, z: number) => {
+        _projVec.set(x, y, z).project(camera);
+        const rect = renderer.domElement.getBoundingClientRect();
+        return {
+          x: rect.left + ((_projVec.x * 0.5 + 0.5) * rect.width),
+          y: rect.top + ((-_projVec.y * 0.5 + 0.5) * rect.height),
+          behind: _projVec.z >= 1,
+        };
+      };
+      (window as unknown as Record<string, unknown>).__cocoInteractives = {
+        project,
+        callCoco,
+        toggleLantern: () => structures.toggleLantern(),
+        isLanternOn: () => structures.isLanternOn(),
+        lanternScreenPos: () => {
+          const pos = structures.getLanternWorldPosition(new THREE.Vector3());
+          return { ...project(pos.x, pos.y, pos.z), world: pos.toArray() };
+        },
+        cocoScreenPos: () => {
+          coco.getTargetWorldPosition(_cocoTargetVec);
+          return project(_cocoTargetVec.x, _cocoTargetVec.y + 0.6, _cocoTargetVec.z);
+        },
+        plantScreenPos: (instanceId: number) => {
+          const tapped = nature.pokePlant(instanceId);
+          if (!tapped) return null;
+          interactiveEffects.spawnPetals(tapped.position);
+          return {
+            ...project(tapped.position.x, tapped.position.y, tapped.position.z),
+            kind: tapped.kind,
+            world: tapped.position.toArray(),
+          };
+        },
+        plantSpots: () =>
+          nature.getPlantTapSpots().map((spot, id) => ({
+            id,
+            kind: spot.kind,
+            world: spot.position.toArray(),
+            screen: project(spot.position.x, spot.position.y, spot.position.z),
+          })),
+        riverScreenPos: (z: number) => {
+          const x = getRiverCenterX(z);
+          return { ...project(x, 0.12, z), world: [x, 0.12, z] };
+        },
+        rippleAt: (x: number, z: number) => {
+          const point = new THREE.Vector3(x, 0.12, z);
+          interactiveEffects.spawnRipple(point);
+          return project(x, 0.12, z);
+        },
+      };
+    }
+
     return () => {
       isDisposed = true;
       window.removeEventListener('pagehide', handlePageHide);
@@ -844,6 +1020,9 @@ export function WorldCanvas3D({
       renderer.domElement.removeEventListener('mousemove', handlePointerMove);
       renderer.domElement.removeEventListener('click', handleCanvasClick);
       cameraController.dispose();
+      unregisterCallCoco();
+      callCocoRef.current = null;
+      interactiveEffects.dispose();
       controllerRef.current = null;
       cocoSystemRef.current = null;
       robotMixer?.stopAllAction();
@@ -1001,8 +1180,12 @@ export function WorldCanvas3D({
         <button
           type="button"
           onClick={() => {
-            selectPoi(null);
-            setCameraMode('follow');
+            if (callCocoRef.current) {
+              callCocoRef.current();
+            } else {
+              selectPoi(null);
+              setCameraMode('follow');
+            }
           }}
           className="pointer-events-auto bg-surface-container-lowest/92 px-2 py-1 rounded-full shadow-md flex items-center gap-1.5 hover:shadow-lg transition-shadow cursor-pointer"
         >
@@ -1020,6 +1203,22 @@ export function WorldCanvas3D({
         </button>
         <div className="w-2.5 h-1.5 bg-surface-container-lowest/92 [clip-path:polygon(50%_100%,0_0,100%_0)]" />
       </div>
+
+      {/* REAÇÃO DO COCO AOS INTERATIVOS (chamado, planta, rio, lanterna) */}
+      {reactionText && (
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-20 max-w-[92vw] sm:max-w-md pointer-events-none">
+          <div className="flex items-start gap-2 px-3.5 py-2.5 rounded-2xl bg-surface-container-lowest/95 shadow-lg border border-outline-variant/30">
+            <img
+              alt="Avatar de Coco"
+              src={explorer.avatarUrl}
+              className="w-6 h-6 rounded-full object-cover ring-1 ring-primary/30 shrink-0 mt-0.5"
+            />
+            <p className="font-body-sm text-[13px] leading-snug text-on-surface">
+              {reactionText}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* POPUP INFORMATIVO DO PINO SELECIONADO */}
       {selectedPoi && (
@@ -1090,6 +1289,18 @@ export function WorldCanvas3D({
               center_focus_strong
             </span>
             <span>Seguir Coco</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => callCocoRef.current?.()}
+            title="Chamar o Coco"
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors font-label-sm text-[12px] cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[16px] text-tertiary">
+              front_hand
+            </span>
+            <span>Chamar Coco</span>
           </button>
         </div>
 

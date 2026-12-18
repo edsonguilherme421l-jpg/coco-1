@@ -39,11 +39,24 @@ export interface NatureLayoutData {
   mushroomSpots: WorldPoint2D[];
 }
 
+export type InteractivePlantKind = 'bush' | 'flower-bush' | 'fern' | 'flower';
+
+export interface PlantTapResult {
+  kind: InteractivePlantKind;
+  position: THREE.Vector3;
+}
+
 export interface NatureSystem {
   group: THREE.Group;
+  /** Esferas invisíveis de toque generoso sobre arbustos/samambaias/flores. */
+  plantHitMesh: THREE.InstancedMesh;
   getNavigationLayout: () => NatureLayoutData;
   applyNatureGlbs: (loadedGlbs: Map<string, LoadedGlbEntry>) => void;
-  update: (elapsedTime: number) => void;
+  /** Balança a planta tocada; devolve onde ela está pra soltar pétalas. */
+  pokePlant: (instanceId: number) => PlantTapResult | null;
+  /** Posições das plantas interativas (captura/teste). */
+  getPlantTapSpots: () => Array<{ kind: InteractivePlantKind; position: THREE.Vector3 }>;
+  update: (elapsedTime: number, realDeltaSeconds?: number) => void;
   dispose: () => void;
 }
 
@@ -556,6 +569,37 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
     samples: PlacementSample[];
   }> = [];
 
+  // --- Interativos Fase 1: plantas que balançam ao toque ---
+  interface InteractivePlantBatch {
+    kind: InteractivePlantKind;
+    meshes: THREE.InstancedMesh[];
+    samples: PlacementSample[];
+    baseMatrices: THREE.Matrix4[];
+    ySink: number;
+  }
+  const interactivePlantBatches: InteractivePlantBatch[] = [];
+  const activePokes: Array<{
+    batch: InteractivePlantBatch;
+    index: number;
+    startedAt: number;
+  }> = [];
+  let pokeClock = 0;
+
+  const registerInteractiveBatch = (
+    kind: InteractivePlantKind,
+    meshes: THREE.InstancedMesh[],
+    samples: PlacementSample[],
+    ySink: number,
+  ): void => {
+    if (meshes.length === 0 || samples.length === 0) return;
+    const baseMatrices = samples.map((_, i) => {
+      const m = new THREE.Matrix4();
+      meshes[0].getMatrixAt(i, m);
+      return m;
+    });
+    interactivePlantBatches.push({ kind, meshes, samples, baseMatrices, ySink });
+  };
+
   const createGlbInstancedBatch = (
     loadedGlbs: Map<string, LoadedGlbEntry>,
     glbKey: string,
@@ -564,6 +608,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
     castShadow: boolean,
     receiveShadow: boolean,
     ySink = 0.04,
+    interactiveKind?: InteractivePlantKind,
   ): THREE.InstancedMesh[] => {
     const entry = loadedGlbs.get(glbKey);
     if (!entry || samples.length === 0) return [];
@@ -597,8 +642,63 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
       created.push(instMesh);
     }
 
+    if (interactiveKind) {
+      registerInteractiveBatch(interactiveKind, created, samples, ySink);
+    }
     return created;
   };
+
+  // Arbusto procedural também balança enquanto o GLB não carrega.
+  registerInteractiveBatch('bush', [bushes], bushPositions, 0.05);
+
+  // Alvos de toque generosos (celular): uma esfera invisível por planta
+  // interativa, mapeada de volta pro lote/instância certa ao tocar.
+  const plantHitSpots: Array<{
+    kind: InteractivePlantKind;
+    samples: PlacementSample[];
+    index: number;
+    radius: number;
+    height: number;
+  }> = [];
+  const addHitSpots = (
+    kind: InteractivePlantKind,
+    samples: PlacementSample[],
+    radius: number,
+    height: number,
+  ) => {
+    samples.forEach((_, index) => {
+      plantHitSpots.push({ kind, samples, index, radius, height });
+    });
+  };
+  addHitSpots('flower-bush', flowerBushPositions, 0.85, 0.75);
+  addHitSpots('bush', bushPositions, 0.85, 0.7);
+  addHitSpots('fern', fernPositions, 0.7, 0.45);
+  addHitSpots('flower', flowerData, 0.55, 0.35);
+
+  const plantHitGeo = trackGeo(new THREE.SphereGeometry(1, 8, 6));
+  const plantHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const plantHitMesh = new THREE.InstancedMesh(
+    plantHitGeo,
+    plantHitMat,
+    plantHitSpots.length,
+  );
+  plantHitMesh.name = 'PlantaInterativa';
+  plantHitMesh.frustumCulled = false;
+  plantHitSpots.forEach((spot, i) => {
+    const p = spot.samples[spot.index];
+    dummy.position.set(p.x, p.y + spot.height * p.s, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.setScalar(spot.radius * p.s);
+    dummy.updateMatrix();
+    plantHitMesh.setMatrixAt(i, dummy.matrix);
+  });
+  plantHitMesh.instanceMatrix.needsUpdate = true;
+  plantHitMesh.computeBoundingSphere();
+  group.add(plantHitMesh);
 
   const cachedLayout: NatureLayoutData = (() => {
     const obstacles: CircleObstacle[] = [];
@@ -688,7 +788,46 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
 
   return {
     group,
+    plantHitMesh,
     getNavigationLayout: () => cachedLayout,
+    getPlantTapSpots: () =>
+      plantHitSpots.map((spot) => {
+        const sample = spot.samples[spot.index];
+        return {
+          kind: spot.kind,
+          position: new THREE.Vector3(
+            sample.x,
+            sample.y + spot.height * sample.s,
+            sample.z,
+          ),
+        };
+      }),
+    pokePlant: (instanceId: number) => {
+      const spot = plantHitSpots[instanceId];
+      if (!spot) return null;
+      const sample = spot.samples[spot.index];
+      // Lote GLB quando carregado; senão o procedural registrado.
+      const batch =
+        [...interactivePlantBatches]
+          .reverse()
+          .find((b) => b.kind === spot.kind && b.samples === spot.samples) ??
+        interactivePlantBatches.find((b) => b.kind === spot.kind);
+      if (batch) {
+        const existing = activePokes.findIndex(
+          (poke) => poke.batch === batch && poke.index === spot.index,
+        );
+        if (existing >= 0) activePokes.splice(existing, 1);
+        activePokes.push({ batch, index: spot.index, startedAt: pokeClock });
+      }
+      return {
+        kind: spot.kind,
+        position: new THREE.Vector3(
+          sample.x,
+          sample.y + spot.height * sample.s + 0.25,
+          sample.z,
+        ),
+      };
+    },
     applyNatureGlbs: (loadedGlbs: Map<string, LoadedGlbEntry>) => {
       // Árvores reais (já com altura assentada pelo perímetro em p.y)
       const pines = createGlbInstancedBatch(
@@ -731,6 +870,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
         true,
         true,
         0,
+        'bush',
       );
       const glbFlowerBushes = createGlbInstancedBatch(
         loadedGlbs,
@@ -740,6 +880,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
         true,
         true,
         0,
+        'flower-bush',
       );
       if (glbBushes.length > 0 || glbFlowerBushes.length > 0) {
         proceduralGroup.remove(procBushesGroup);
@@ -754,6 +895,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
         false,
         true,
         0,
+        'fern',
       );
 
       // Flores e trevos
@@ -765,6 +907,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
         false,
         true,
         0,
+        'flower',
       );
       if (glbFlowers.length > 0) {
         proceduralGroup.remove(procFlowersGroup);
@@ -850,7 +993,47 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
         useProceduralGrassAnim = false;
       }
     },
-    update: (elapsedTime: number) => {
+    update: (elapsedTime: number, realDeltaSeconds = 0) => {
+      // Balanço das plantas tocadas (relógio real: funciona até pausado).
+      pokeClock += Math.min(Math.max(realDeltaSeconds, 0), 0.08);
+      if (activePokes.length > 0) {
+        const pos = new THREE.Vector3();
+        const quat = new THREE.Quaternion();
+        const scl = new THREE.Vector3();
+        const swayQuat = new THREE.Quaternion();
+        const swayEuler = new THREE.Euler();
+        for (let i = activePokes.length - 1; i >= 0; i--) {
+          const poke = activePokes[i];
+          const t = (pokeClock - poke.startedAt) / 1.15;
+          const base = poke.batch.baseMatrices[poke.index];
+          if (!base || t >= 1) {
+            if (base) {
+              for (const mesh of poke.batch.meshes) {
+                mesh.setMatrixAt(poke.index, base);
+                mesh.instanceMatrix.needsUpdate = true;
+              }
+            }
+            activePokes.splice(i, 1);
+            continue;
+          }
+          base.decompose(pos, quat, scl);
+          const decay = 1 - t;
+          const angle = Math.sin(t * Math.PI * 5) * decay * 0.16;
+          swayEuler.set(angle, 0, angle * 0.7);
+          swayQuat.setFromEuler(swayEuler);
+          quat.multiply(swayQuat);
+          const pulse = 1 + Math.sin(t * Math.PI) * 0.05;
+          dummy.position.copy(pos);
+          dummy.quaternion.copy(quat);
+          dummy.scale.copy(scl).multiplyScalar(pulse);
+          dummy.updateMatrix();
+          for (const mesh of poke.batch.meshes) {
+            mesh.setMatrixAt(poke.index, dummy.matrix);
+            mesh.instanceMatrix.needsUpdate = true;
+          }
+        }
+      }
+
       if (useProceduralGrassAnim) {
         for (let i = 0; i < grassData.length; i++) {
           const g = grassData[i];
@@ -886,6 +1069,7 @@ export function buildNature(materials: LowPolyPaletteMaterials): NatureSystem {
       }
     },
     dispose: () => {
+      plantHitMat.dispose();
       geometriesToDispose.forEach((geo) => geo.dispose());
     },
   };

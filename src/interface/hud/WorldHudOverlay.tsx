@@ -13,6 +13,7 @@ import { MentePanel } from './panels/MentePanel';
 import { SacolaPanel } from './panels/SacolaPanel';
 import { BibliotecaPanel } from './panels/BibliotecaPanel';
 import { OpcoesPanel } from './panels/OpcoesPanel';
+import { callCocoFromHud } from '../../servicos/worldRuntimeBridge';
 
 export function WorldHudOverlay() {
   const { state, clearCapturePreview, appendChatTurn, closeDiscoveryBoard } = useSimulation();
@@ -282,6 +283,18 @@ export function WorldHudOverlay() {
         role="toolbar"
         className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] px-1.5 py-1.5 rounded-2xl bg-surface/92 backdrop-blur-md border border-outline-variant/45 shadow-xl flex items-center gap-1 overflow-x-auto no-scrollbar"
       >
+        <button
+          type="button"
+          onClick={() => callCocoFromHud()}
+          title="Chamar o Coco pra cumprimentar"
+          aria-label="Chamar Coco"
+          className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl font-label-md text-[11px] sm:text-[12px] flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+        >
+          <span className="material-symbols-outlined text-[19px] shrink-0">
+            front_hand
+          </span>
+          <span>Chamar Coco</span>
+        </button>
         {HUD_MENU_ITEMS.map((item) => {
           const isSelected = activePanel === item.id;
           return (

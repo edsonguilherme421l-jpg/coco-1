@@ -13,6 +13,8 @@ import {
 
 export interface TerrainAndRiverSystem {
   group: THREE.Group;
+  /** Malha do riacho, alvo do toque que faz ondinhas. */
+  riverMesh: THREE.Mesh;
   update: (elapsedTime: number) => void;
   dispose: () => void;
 }
@@ -186,6 +188,7 @@ export function buildTerrainAndRiver(
 
   return {
     group,
+    riverMesh,
     update: (elapsedTime: number) => {
       for (let i = 0; i < riverPosAttr.count; i++) {
         const x = riverPosAttr.getX(i);
