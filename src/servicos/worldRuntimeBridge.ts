@@ -31,3 +31,25 @@ export function createWorldRuntimeBridge(): WorldRuntimeBridge {
     requestSnapshot: captureWorldSnapshot,
   };
 }
+
+// --- Interativos Fase 1: chamar o Coco a partir do HUD ---
+export type CallCocoProvider = () => void;
+
+let activeCallCocoProvider: CallCocoProvider | null = null;
+
+export function registerCallCocoProvider(
+  provider: CallCocoProvider,
+): () => void {
+  activeCallCocoProvider = provider;
+  return () => {
+    if (activeCallCocoProvider === provider) {
+      activeCallCocoProvider = null;
+    }
+  };
+}
+
+export function callCocoFromHud(): boolean {
+  if (!activeCallCocoProvider) return false;
+  activeCallCocoProvider();
+  return true;
+}

@@ -7,6 +7,11 @@ import { setBridgeSurfaceProfile } from '../navigation/worldNavigation';
 export interface StructuresSystem {
   group: THREE.Group;
   cabinPointLight: THREE.PointLight;
+  /** Acende/apaga a lanterna da cabana; devolve o novo estado. */
+  toggleLantern: () => boolean;
+  isLanternOn: () => boolean;
+  /** Posição mundial da lanterna (pra faíscas e captura). */
+  getLanternWorldPosition: (target: THREE.Vector3) => THREE.Vector3;
   replaceCabinWithGlb: (cabinScene: THREE.Group) => void;
   replaceBridgeWithGlb: (bridgeScene: THREE.Group) => void;
   update: (elapsedTime: number, nightFactor: number) => void;
@@ -162,22 +167,63 @@ export function buildStructures(
 
   proceduralCabinGroup.add(frontWindow, atticWindow, sideWindow);
 
-  // Lanterna pendurada + PointLight aconchegante
+  // Lanterna pendurada + PointLight aconchegante.
+  // Grupo próprio, fora do fallback procedural: continua visível e
+  // clicável quando a cabana GLB substitui a procedural.
+  const lanternGroup = new THREE.Group();
+  lanternGroup.name = 'LanternaDaCabana';
+  lanternGroup.position.set(2.45, 1.3, 2.3);
+
+  // Poste de madeira no quintal da cabana: visível e clicável de qualquer
+  // ângulo, sem ficar escondida atrás do telhado do modelo GLB.
   const lanternPost = new THREE.Mesh(
-    trackGeo(new THREE.BoxGeometry(0.1, 0.1, 0.42)),
-    materials.metalDark,
+    trackGeo(new THREE.CylinderGeometry(0.07, 0.09, 1.5, 6)),
+    materials.woodDark,
   );
-  lanternPost.position.set(0.98, 1.85, 1.72);
+  lanternPost.position.set(0, -0.72, 0);
+  lanternPost.castShadow = true;
+  const lanternArm = new THREE.Mesh(
+    trackGeo(new THREE.BoxGeometry(0.42, 0.08, 0.08)),
+    materials.woodDark,
+  );
+  lanternArm.position.set(-0.14, 0.16, 0);
 
   const lanternBody = new THREE.Mesh(
-    trackGeo(new THREE.OctahedronGeometry(0.17, 0)),
+    trackGeo(new THREE.OctahedronGeometry(0.27, 0)),
     materials.lanternGlow,
   );
-  lanternBody.position.set(0.98, 1.66, 1.88);
-  proceduralCabinGroup.add(lanternPost, lanternBody);
+  lanternBody.castShadow = true;
+
+  // Halo quente translúcido + alvo de toque generoso pro celular.
+  const lanternHaloMat = new THREE.MeshBasicMaterial({
+    color: '#ffb45e',
+    transparent: true,
+    opacity: 0.16,
+    depthWrite: false,
+  });
+  const lanternHalo = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.58, 12, 10)),
+    lanternHaloMat,
+  );
+  const lanternHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const lanternHit = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(0.72, 8, 6)),
+    lanternHitMat,
+  );
+  lanternHit.name = 'LanternaDaCabana';
+  lanternGroup.add(lanternPost, lanternArm, lanternBody, lanternHalo, lanternHit);
+  cabinGroup.add(lanternGroup);
+
+  let lanternOn = true;
+  let lanternLevel = 1; // 0 apagada .. 1 acesa (transição suave)
+  let lastUpdateElapsed = 0;
 
   const cabinPointLight = new THREE.PointLight('#ffaa44', 1.4, 14, 1.7);
-  cabinPointLight.position.set(0.98, 1.66, 2.15);
+  cabinPointLight.position.set(2.45, 1.35, 2.55);
   cabinGroup.add(cabinPointLight);
 
   // Chaminé de pedra + fumaça animada
@@ -310,6 +356,13 @@ export function buildStructures(
   return {
     group,
     cabinPointLight,
+    toggleLantern: () => {
+      lanternOn = !lanternOn;
+      return lanternOn;
+    },
+    isLanternOn: () => lanternOn,
+    getLanternWorldPosition: (target: THREE.Vector3) =>
+      lanternGroup.getWorldPosition(target),
     replaceCabinWithGlb: (cabinScene: THREE.Group) => {
       if (glbCabinPivot) {
         cabinGroup.remove(glbCabinPivot);
@@ -323,7 +376,8 @@ export function buildStructures(
       cabinGroup.add(glbCabinPivot);
 
       // Reposiciona lanterna e fumaça para a escala do modelo GLB
-      cabinPointLight.position.set(0.35, 1.55, 2.35);
+      lanternGroup.position.set(2.65, 1.35, 2.45);
+      cabinPointLight.position.set(2.65, 1.4, 2.7);
       smokeOriginX = -0.35;
       smokeBaseY = 3.25;
       smokeOriginZ = -0.35;
@@ -393,15 +447,24 @@ export function buildStructures(
         puff.rotation.y = elapsedTime * 0.6 + i;
       }
 
-      // Intensidade da lanterna e janelas cresce ao anoitecer
+      // Intensidade da lanterna e janelas cresce ao anoitecer.
+      // Apagada pelo toque, a luz some suave e o vidro fica fosco.
+      const dt = Math.min(Math.max(elapsedTime - lastUpdateElapsed, 0), 0.08);
+      lastUpdateElapsed = elapsedTime;
+      const lanternTarget = lanternOn ? 1 : 0;
+      lanternLevel +=
+        (lanternTarget - lanternLevel) * (1 - Math.exp(-7 * Math.max(dt, 0.016)));
+      if (Math.abs(lanternTarget - lanternLevel) < 0.01) {
+        lanternLevel = lanternTarget;
+      }
       const flicker = Math.sin(elapsedTime * 7.5) * 0.08;
       cabinPointLight.intensity =
-        THREE.MathUtils.lerp(0.8, 3.4, nightFactor) + flicker;
-      materials.lanternGlow.emissiveIntensity = THREE.MathUtils.lerp(
-        0.9,
-        2.3,
-        nightFactor,
-      );
+        (THREE.MathUtils.lerp(0.8, 3.4, nightFactor) + flicker) * lanternLevel;
+      materials.lanternGlow.emissiveIntensity =
+        THREE.MathUtils.lerp(0.06, THREE.MathUtils.lerp(0.9, 2.3, nightFactor), lanternLevel);
+      lanternHaloMat.opacity = 0.24 * lanternLevel * (0.55 + nightFactor * 0.75);
+      const haloPulse = 1 + Math.sin(elapsedTime * 3.2) * 0.05;
+      lanternHalo.scale.setScalar(haloPulse);
       materials.windowGlow.emissiveIntensity = THREE.MathUtils.lerp(
         0.65,
         1.85,
@@ -409,6 +472,8 @@ export function buildStructures(
       );
     },
     dispose: () => {
+      lanternHaloMat.dispose();
+      lanternHitMat.dispose();
       geometriesToDispose.forEach((geo) => geo.dispose());
       setBridgeSurfaceProfile('procedural');
     },

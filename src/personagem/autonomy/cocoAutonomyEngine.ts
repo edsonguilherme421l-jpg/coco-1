@@ -136,6 +136,11 @@ export class CocoAutonomyEngine {
   private appliedMidWalkIntentionId: string | null = null;
   private readonly blockedTargetUntil = new Map<string, number>();
 
+  // Interativos Fase 1: convites do jogador (chamar / tocar no mundo).
+  // Convite, não ordem: cooldown anti-spam e descanso respeitado.
+  private lastPlayerCallAtSec = -100;
+  private lastWorldNoticeAtSec = -100;
+
   constructor(options: CocoAutonomyEngineOptions) {
     this.navMap = options.navigationMap;
     this.cognitiveAdvisor = options.cognitiveAdvisor;
@@ -191,6 +196,94 @@ export class CocoAutonomyEngine {
       },
       isCrossingBridge: isOnBridgeCorridor(this.x, this.z, 0.85),
     };
+  }
+
+  /**
+   * Jogador chamou o Coco (toque nele ou botão "Chamar Coco").
+   * Ele olha pra câmera e cumprimenta; se estava a caminho de um lugar,
+   * pausa a caminhada e retoma depois. Descansando ou muito cansado,
+   * ele pede um minutinho em vez de obedecer na hora.
+   */
+  public invitePlayerCall(cameraPoint: WorldPoint2D): {
+    accepted: boolean;
+    thought: string | null;
+  } {
+    if (this.elapsedSec - this.lastPlayerCallAtSec < 5) {
+      return { accepted: false, thought: null };
+    }
+    this.lastPlayerCallAtSec = this.elapsedSec;
+
+    if (this.behaviorState === 'resting' || this.energyPercent < 28) {
+      this.lookAtWorldPoint = { ...cameraPoint };
+      this.currentActionText = 'Descansando um pouquinho antes de continuar';
+      return {
+        accepted: false,
+        thought: 'Oi... só um minutinho, tô recarregando as patinhas. 🍃',
+      };
+    }
+
+    const wasWalking =
+      this.behaviorState === 'exploring' ||
+      this.behaviorState === 'approaching_interest';
+    if (wasWalking && this.currentRoute.length > 0) {
+      // Pausa pra cumprimentar e retoma o trajeto em seguida.
+      this.resumingPreviousDestination = true;
+    }
+    this.behaviorState = 'observing';
+    this.stateTimer = 0;
+    this.stateDuration = 2.8;
+    this.speedNormalized = 0;
+    this.lookAtWorldPoint = { ...cameraPoint };
+    this.attentionPercent = clamp(this.attentionPercent + 6, 25, 100);
+    this.currentActionText = 'Veio cumprimentar quem chamou';
+    const greetings = [
+      'Oi! Você me chamou? Tava de olho no bosque. 🌿',
+      'Oi oi! Cheguei. Quer me mostrar alguma coisa?',
+      'Você chamou? Adoro quando aparece por aqui.',
+    ];
+    return {
+      accepted: true,
+      thought: greetings[Math.floor(this.rng() * greetings.length)],
+    };
+  }
+
+  /**
+   * Jogador tocou em algo do mundo (planta, riacho, lanterna).
+   * Se o Coco estiver perto, ele olha pra lá e pode comentar.
+   * Longe ou em spam de toques, ele segue a vida dele sem interromper.
+   */
+  public noticeWorldInteraction(
+    point: WorldPoint2D,
+    kind: 'plant' | 'river' | 'lantern',
+  ): string | null {
+    const dist = Math.hypot(point.x - this.x, point.z - this.z);
+    if (dist > 9) return null;
+    if (this.elapsedSec - this.lastWorldNoticeAtSec < 8) return null;
+    this.lastWorldNoticeAtSec = this.elapsedSec;
+
+    if (this.behaviorState === 'observing') {
+      this.lookAtWorldPoint = { ...point };
+      this.stateDuration = Math.max(this.stateDuration, this.stateTimer + 1.6);
+    } else if (dist > 4.5) {
+      return null; // andando longe: só percebe, não comenta nem desvia
+    }
+
+    const thoughts: Record<typeof kind, string[]> = {
+      plant: [
+        'As pétalas dançaram! O bosque responde quando a gente toca com carinho.',
+        'Ouviu o farfalhar? Essa planta guarda segredos.',
+      ],
+      river: [
+        'Ondinhas! O riacho gosta de brincar de círculos.',
+        'Plim... cada gota conta uma história do bosque.',
+      ],
+      lantern: [
+        'A lanterna da cabana mudou de humor. Fica aconchegante, né?',
+        'Luzinha da cabana... é meu farol no bosque.',
+      ],
+    };
+    const options = thoughts[kind];
+    return options[Math.floor(this.rng() * options.length)];
   }
 
   public step(deltaSeconds: number): CocoAutonomySnapshot {
