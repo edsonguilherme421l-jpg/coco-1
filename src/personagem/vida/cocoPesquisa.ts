@@ -58,6 +58,22 @@ export function sketchSeedFor(sourceId: string, title: string): number {
   return hash >>> 0;
 }
 
+/**
+ * Semente nova de verdade (começo novo, desenho novo): bit alto marca a
+ * geração nova e os dois bits seguintes escolhem a composição. Sementes
+ * antigas, sem o bit, mantêm a composição clássica — cartão antigo não muda.
+ */
+export function freshSketchSeed(rng: () => number = Math.random): number {
+  const entropy = Math.floor(rng() * 0x80000000) >>> 0;
+  return (entropy | 0x80000000) >>> 0;
+}
+
+/** Composição do rabisco: 0 clássica (sementes antigas), 1–3 nas novas. */
+export function sketchVariantForSeed(seed: number): 0 | 1 | 2 | 3 {
+  if ((seed >>> 31) === 0) return 0;
+  return (((seed >>> 29) & 3) || 1) as 1 | 2 | 3;
+}
+
 /** RNG determinístico a partir da semente (mulberry32). */
 export function seededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -330,15 +346,17 @@ export interface ResearchBoard {
 }
 
 /**
- * Monta o quadro de pesquisa. A semente mistura assunto + quantas vezes ele
- * já pesquisou: pesquisar o mesmo assunto de novo gera desenho primo, nunca
- * gêmeo — e o quadro guardado continua igual pra sempre.
+ * Monta o quadro de pesquisa. A semente nasce nova a cada quadro (entropia
+ * injetável pra teste): começo novo pesquisando o mesmo assunto gera desenho
+ * diferente, e o quadro guardado continua igual pra sempre porque a semente
+ * fica salva nele e na nota do caderno.
  */
 export function buildResearchBoard(
   subject: ResearchSubject,
   context: ResearchContext,
   timesResearchedBefore: number,
   now: Date = new Date(),
+  entropySeed: number = freshSketchSeed(),
 ): ResearchBoard {
   return {
     subjectId: subject.id,
@@ -349,10 +367,15 @@ export function buildResearchBoard(
     clues: collectResearchClues(subject, context),
     conclusion: subject.conclusion,
     openQuestion: subject.openQuestion,
-    seed: sketchSeedFor(
-      `pesquisa-${subject.id}-${timesResearchedBefore}`,
-      subject.title,
-    ),
+    // Mistura a entropia nova com assunto/rodada: nunca a semente fixa antiga.
+    seed:
+      (entropySeed ^
+        sketchSeedFor(
+          `pesquisa-${subject.id}-${timesResearchedBefore}`,
+          subject.title,
+        ) |
+        0x80000000) >>>
+      0,
     researchedAtIso: now.toISOString(),
   };
 }

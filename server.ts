@@ -111,6 +111,7 @@ async function startServer(): Promise<void> {
         primaryErrorCode: result.primaryErrorCode,
         errorCode: result.errorCode,
         message: result.message,
+        diagnostic: result.diagnostic,
       });
       return;
     }
@@ -158,6 +159,7 @@ async function startServer(): Promise<void> {
         model: result.model,
         errorCode: result.errorCode,
         message: result.message,
+        diagnostic: result.diagnostic,
       });
       return;
     }

@@ -5,6 +5,8 @@
 import {
   RESEARCH_SUBJECTS,
   buildResearchBoard,
+  freshSketchSeed,
+  sketchVariantForSeed,
   collectResearchClues,
   loadPesquisaSave,
   markBoardBuilt,
@@ -86,11 +88,26 @@ await test('semente estável: mesmo cartão, mesmo desenho; cartões diferentes,
     'cartões diferentes não podem ter a mesma semente',
   );
   const subject = RESEARCH_SUBJECTS[0];
-  const first = buildResearchBoard(subject, ctx, 0);
-  const again = buildResearchBoard(subject, ctx, 0);
-  const secondRound = buildResearchBoard(subject, ctx, 1);
-  assert(first.seed === again.seed, 'mesmo quadro deveria manter a semente');
+  const entropy = freshSketchSeed(seededRng(99));
+  const first = buildResearchBoard(subject, ctx, 0, new Date(), entropy);
+  const again = buildResearchBoard(subject, ctx, 0, new Date(), entropy);
+  const secondRound = buildResearchBoard(subject, ctx, 1, new Date(), entropy);
+  assert(first.seed === again.seed, 'mesma entropia guardada mantém a semente');
   assert(first.seed !== secondRound.seed, 'pesquisar de novo gera desenho primo, não gêmeo');
+  // Começo novo no mesmo assunto: entropia nova, desenho novo (não gêmeo)
+  const freshStart = buildResearchBoard(
+    subject,
+    ctx,
+    0,
+    new Date(),
+    freshSketchSeed(seededRng(12345)),
+  );
+  assert(freshStart.seed !== first.seed, 'começo novo repetiu a semente fixa antiga');
+  assert(sketchVariantForSeed(first.seed) >= 1, 'semente nova escolhe composição nova');
+  assert(
+    sketchVariantForSeed(sketchSeedFor('nota-1', 'Robô')) === 0,
+    'semente antiga mantém composição clássica',
+  );
 });
 
 await test('pistas nascem do estado real do jogo', () => {

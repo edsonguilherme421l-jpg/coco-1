@@ -22,6 +22,7 @@ export interface CascadeReasonResult {
   reasoning?: unknown;
   errorCode?: string;
   message?: string;
+  diagnostic?: OpenRouterReasonResult['diagnostic'];
 }
 
 export interface ProviderOrchestratorOptions {
@@ -131,6 +132,7 @@ export function createCocoReasonOrchestrator(options: ProviderOrchestratorOption
           fallbackUsed: true,
           primaryErrorCode: geminiErrorCode,
           reasoning: orResult.reasoning,
+          diagnostic: orResult.diagnostic,
         };
       }
 
@@ -149,6 +151,7 @@ export function createCocoReasonOrchestrator(options: ProviderOrchestratorOption
         primaryErrorCode: geminiErrorCode,
         errorCode: orResult.errorCode,
         message: orResult.message,
+        diagnostic: orResult.diagnostic,
       };
     }
 
