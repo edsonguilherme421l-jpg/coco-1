@@ -721,6 +721,9 @@ export class CocoMind {
       hypothesisEntries: initialHypothesisEntries,
       evidenceEntries: initialEvidenceEntries,
       ...(input.suggestedBy ? { suggestedBy: input.suggestedBy } : {}),
+      ...(typeof input.sketchSeed === 'number'
+        ? { sketchSeed: input.sketchSeed >>> 0 }
+        : {}),
       studyCount: 1,
       createdAt: at,
       updatedAt: at,

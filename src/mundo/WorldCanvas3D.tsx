@@ -622,9 +622,9 @@ export function WorldCanvas3D({
           knownFacts: [board.conclusion],
           openGaps: [board.openQuestion],
           suggestedBy: 'coco',
+          // Semente nova guardada na nota: cartão do álbum usa a mesma.
+          sketchSeed: board.seed,
         });
-        // Semente alinhada ao cartão do álbum: mesmo desenho nos dois.
-        board.seed = sketchSeedFor(note.id, note.title);
         const built = markBoardBuilt(pesquisaSave, board);
         pesquisaSave = built.save;
         savePesquisaSave(pesquisaSave);

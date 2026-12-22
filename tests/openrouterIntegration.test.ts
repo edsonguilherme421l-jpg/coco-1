@@ -15,6 +15,7 @@ import {
 import { CocoMind } from '../src/personagem/mind/CocoMind';
 import {
   DEFAULT_OPENROUTER_MODEL,
+  compactPayloadForOpenRouter,
   isOpenRouterServerConfigured,
   parseJsonObjectFromModelText,
   reasonCocoWithOpenRouter,
@@ -391,6 +392,71 @@ async function main(): Promise<void> {
     const directRes = await cogDirect.runCycle({ kind: 'light' });
     assertEq(directOrAdapter.getStatus().activeSource, 'local-fallback', 'OpenRouterIntelligenceAdapter cai para fallback local offline');
     assert(directRes.thought !== null, 'ciclo segue normalmente');
+  });
+
+  await test('plano B enxuto: payload podado, retry sem response_format e diagnóstico HTTP x formato', async () => {
+    const mind = new CocoMind();
+    const repo = new InMemoryGraphRepository();
+    const compacted = compactReasoningRequestForAI(buildSampleRequest(mind, repo));
+    const pruned = compactPayloadForOpenRouter(compacted);
+    assert(
+      JSON.stringify(pruned).length < JSON.stringify(compacted).length,
+      'payload do plano B deveria ser menor que o completo',
+    );
+    assert(!('memoryGraph' in pruned), 'grafo detalhado fora do plano B');
+
+    // 502 com response_format -> retry sem controle -> sucesso
+    const bodies: any[] = [];
+    let calls = 0;
+    const flakyFetch: typeof fetch = async (_url, init) => {
+      calls += 1;
+      bodies.push(JSON.parse(String(init?.body)));
+      if (calls === 1) return new Response('upstream', { status: 502 });
+      return new Response(
+        JSON.stringify({
+          model: 'openrouter/free:test',
+          choices: [{ message: { content: '{"thoughtText":"O riacho brilha.","thoughtSignature":"riacho:brilho",}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    };
+    const recovered = await reasonCocoWithOpenRouter(compacted, {
+      apiKey: 'test-key',
+      fetchImpl: flakyFetch,
+    });
+    assertEq(recovered.ok, true, 'retry sem controle deveria recuperar');
+    assertEq(calls, 2, 'duas tentativas');
+    assert(bodies[0].response_format, '1ª tentativa pede JSON');
+    assert(!bodies[1].response_format, '2ª tentativa sem controle');
+    assert(!('reasoning' in bodies[0]), 'sem controle reasoning que modelo grátis recusa');
+    assert(bodies[0].max_tokens <= 700, 'max_tokens enxuto');
+    assertEq(recovered.diagnostic?.attempts, 2, 'diagnóstico conta tentativas');
+
+    // Texto puro fora do formato vira pensamento, não 502
+    const plainFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          model: 'openrouter/free:test',
+          choices: [{ message: { content: 'Hoje o bosque cheira a chuva boa e quero espiar a ponte.' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    const plain = await reasonCocoWithOpenRouter(compacted, {
+      apiKey: 'test-key',
+      fetchImpl: plainFetch,
+    });
+    assertEq(plain.ok, true, 'texto puro aproveitável não pode virar 502');
+    assertEq(plain.diagnostic?.recoveredPlainText, true, 'marca recuperação de texto');
+
+    // Falha HTTP de verdade: diagnóstico separa http de formato
+    const downFetch: typeof fetch = async () => new Response('down', { status: 503 });
+    const down = await reasonCocoWithOpenRouter(compacted, {
+      apiKey: 'test-key',
+      fetchImpl: downFetch,
+    });
+    assertEq(down.ok, false, 'upstream fora continua falha honesta');
+    assertEq(down.diagnostic?.failureKind, 'http', 'diagnóstico HTTP');
+    assertEq(down.diagnostic?.httpStatus, 503, 'status HTTP no diagnóstico');
   });
 
   console.log(`\n=== Resultado OpenRouter: ${passed} passaram, ${failed} falharam ===`);

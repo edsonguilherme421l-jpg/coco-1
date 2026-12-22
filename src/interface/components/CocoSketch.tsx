@@ -9,6 +9,7 @@
 import { useMemo, type ReactElement } from 'react';
 import {
   seededRng,
+  sketchVariantForSeed,
   type SketchTheme,
 } from '../../personagem/vida/cocoPesquisa';
 import {
@@ -397,6 +398,61 @@ function themeArt(theme: SketchTheme, rng: Rng, rarity: DiscoveryCardRarity): Re
   }
 }
 
+/**
+ * Composições do mesmo tema (prévia aprovada pelo Edson): 0 clássica de
+ * frente, 1 espelhada com o Coco espiando no canto, 2 noite com lua,
+ * vagalumes e lanterna, 3 pertinho (close) deslocado. A semente guardada
+ * decide — mesmo cartão, mesma composição pra sempre.
+ */
+function variantScene(
+  variant: 0 | 1 | 2 | 3,
+  rng: Rng,
+  art: ReactElement,
+): ReactElement {
+  if (variant === 0) return art;
+  if (variant === 1) {
+    return (
+      <g>
+        <circle cx={76} cy={112} r={20} fill={AMBER} fillOpacity={0.5} stroke={GOLD} strokeWidth={2.6} />
+        <g transform="translate(400 18) scale(-0.92 0.92)">{art}</g>
+        {cocoBack(rng, 78, 300, 0.85)}
+      </g>
+    );
+  }
+  if (variant === 2) {
+    return (
+      <g>
+        <rect x={20} y={76} width={360} height={268} fill={DUSK} fillOpacity={0.28} />
+        {hatch(rng, 24, 80, 352, 258, DUSK, 10)}
+        <circle cx={322} cy={116} r={21} fill={AMBER} fillOpacity={0.65} stroke={GOLD} strokeWidth={2.4} />
+        <circle cx={314} cy={110} r={4} fill="none" stroke={GOLD} strokeWidth={1.6} opacity={0.7} />
+        <g transform="translate(0 14) scale(0.97)">{art}</g>
+        {Array.from({ length: 16 }, (_, i) => {
+          const x = 52 + rng() * 296;
+          const y = 96 + rng() * 220;
+          return (
+            <g key={i}>
+              <circle cx={x} cy={y} r={8 + rng() * 6} fill={AMBER} opacity={0.24} />
+              <circle cx={x} cy={y} r={2.6} fill={GOLD} />
+            </g>
+          );
+        })}
+        {/* lanterninha no canto */}
+        <path d={wobblyLine(rng, 58, 330, 58, 282)} stroke={BARK} strokeWidth={5} strokeLinecap="round" />
+        <circle cx={58} cy={272} r={17} fill={AMBER} fillOpacity={0.35} />
+        <rect x={48} y={260} width={20} height={24} rx={3} fill={AMBER} fillOpacity={0.75} stroke={PENCIL} strokeWidth={2.2} />
+      </g>
+    );
+  }
+  return (
+    <g>
+      <circle cx={330} cy={104} r={17} fill={AMBER} fillOpacity={0.5} stroke={GOLD} strokeWidth={2.4} />
+      <g transform="translate(-58 34) scale(1.28)">{art}</g>
+      {grass(rng, 338)}
+    </g>
+  );
+}
+
 export function CocoSketch({
   theme,
   seed,
@@ -409,7 +465,8 @@ export function CocoSketch({
 }: SketchProps) {
   const art = useMemo(() => {
     const rng = seededRng(seed);
-    return themeArt(theme, rng, rarity);
+    const base = themeArt(theme, rng, rarity);
+    return variantScene(sketchVariantForSeed(seed), rng, base);
   }, [theme, seed, rarity]);
 
   return (

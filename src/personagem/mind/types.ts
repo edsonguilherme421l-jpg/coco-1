@@ -279,6 +279,8 @@ export interface CocoResearchNote {
   hypothesisEntries?: CocoBoardHypothesis[];
   evidenceEntries?: CocoBoardEvidence[];
   suggestedBy?: 'coco' | 'player';
+  /** Semente do desenho desta pesquisa; guardada, o cartão nunca muda. */
+  sketchSeed?: number;
   lastBoardOrganizedAt?: string;
   conclusion?: string;
   studyCount: number;
@@ -305,6 +307,7 @@ export interface CocoResearchNoteInput {
   hypotheses?: string[];
   evidence?: string[];
   suggestedBy?: 'coco' | 'player';
+  sketchSeed?: number;
   hypothesisOrigin?: CocoHypothesisOrigin;
   evidenceSource?: CocoEvidenceSource;
   linkedMemoryNodeIds?: string[];

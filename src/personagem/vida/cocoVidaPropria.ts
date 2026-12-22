@@ -119,6 +119,7 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
     title: string;
     description: string;
     topic: string;
+    sketchSeed?: number;
     research?: DiscoveryCard['research'];
     score: number;
     reason: string;
@@ -158,6 +159,7 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
     );
     push({
       sourceId: note.id,
+      sketchSeed: note.sketchSeed,
       title: note.title,
       description: note.conclusion ?? note.mainQuestion,
       topic: note.topic || 'pesquisa',
@@ -197,7 +199,8 @@ export function buildDiscoveryCards(sources: DiscoveryCardSources): DiscoveryCar
       topic: draft.topic,
       flavor: cardFlavor(number),
       sketchTheme: sketchThemeFor(`${draft.title} ${draft.topic}`),
-      sketchSeed: sketchSeedFor(draft.sourceId, draft.title),
+      sketchSeed:
+        draft.sketchSeed ?? sketchSeedFor(draft.sourceId, draft.title),
       research: draft.research,
     };
   });
