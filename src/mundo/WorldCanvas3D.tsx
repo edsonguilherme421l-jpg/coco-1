@@ -48,6 +48,19 @@ import {
   type ResearchBoard,
   type ResearchSubject,
 } from '../personagem/vida/cocoPesquisa';
+import {
+  activeSuperstition,
+  applySuperstitionEvent,
+  buildSuperstitionDiaryEntry,
+  buildSuperstitionNode,
+  contradictSuperstition,
+  followSuperstitionRitual,
+  loadSupersticaoSave,
+  saveSupersticaoSave,
+  type SupersticaoSave,
+  type SuperstitionEvent,
+  type SuperstitionRitualMoment,
+} from '../personagem/vida/cocoSupersticao';
 import { CocoSketch } from '../interface/components/CocoSketch';
 import { INITIAL_INVENTORY_ITEMS, MAX_INVENTORY_SLOTS } from '../personagem/cocoData';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
@@ -558,6 +571,81 @@ export function WorldCanvas3D({
     let researchObserveUntilMs = 0;
     let nextResearchAtMs = performance.now() + 25000;
 
+    // --- Superstição própria: crença que nasce do que ele vive ---
+    let supersticaoSave: SupersticaoSave = loadSupersticaoSave();
+    let greetedRobotForResearch = false;
+    const lastRitualAtMs = new Map<string, number>();
+
+    /** Acontecimento real pode fazer nascer a crença dele. */
+    const noteSuperstitionEvent = (event: SuperstitionEvent) => {
+      const result = applySuperstitionEvent(supersticaoSave, event);
+      if (!result.born) return false;
+      supersticaoSave = result.save;
+      saveSupersticaoSave(supersticaoSave);
+      const { def } = result.born;
+      if (memoryRepoFor2b) {
+        memoryRepoFor2b.addNode(buildSuperstitionNode(def));
+        memoryRepoFor2b.addDiaryEntry?.(buildSuperstitionDiaryEntry(def));
+      }
+      cocoMind.createResearchNote({
+        title: `Superstição minha: ${def.title}`,
+        mainQuestion: 'Será que isso é verdade ou só coincidência?',
+        topic: `supersticao-${def.id}`,
+        curiosityReason: def.origin,
+        status: 'duvida_aberta',
+        targetId: null,
+        observations: [def.origin],
+        hypotheses: [def.rule],
+        evidence: [def.origin],
+        openGaps: ['Observar se dá certo sem fazer o ritual.'],
+        suggestedBy: 'coco',
+        hypothesisOrigin: 'coco_observacao',
+        evidenceSource: 'observacao_direta',
+      });
+      coco.getTargetWorldPosition(_cocoTargetVec);
+      interactiveEffects.spawnSparkles(
+        _cocoTargetVec.clone().setY(_cocoTargetVec.y + 0.7),
+      );
+      recordLight('moment', def.title.toLowerCase());
+      syncThought(def.bornThought);
+      return true;
+    };
+
+    /** Ritual visível: ele segue a crença e fala dela (com respiro). */
+    const performSuperstitionRitual = (moment: SuperstitionRitualMoment) => {
+      const active = activeSuperstition(supersticaoSave);
+      if (!active || active.def.ritualMoment !== moment) return false;
+      const last = lastRitualAtMs.get(active.def.id) ?? 0;
+      if (performance.now() - last < 45000) return false;
+      lastRitualAtMs.set(active.def.id, performance.now());
+      const result = followSuperstitionRitual(supersticaoSave, moment);
+      if (!result.thought) return false;
+      supersticaoSave = result.save;
+      saveSupersticaoSave(supersticaoSave);
+      if (active.def.id === 'cumprimentar-o-robo') {
+        greetedRobotForResearch = true;
+        playRobotBeeps(liveStateRef.current.audioEnabled, 1);
+        interactiveEffects.spawnSparkles(new THREE.Vector3(-3.8, 1.5, -1.8));
+      }
+      coco.getTargetWorldPosition(_cocoTargetVec);
+      interactiveEffects.spawnSparkles(
+        _cocoTargetVec.clone().setY(_cocoTargetVec.y + 0.7),
+      );
+      recordLight('moment', active.def.title.toLowerCase());
+      syncThought(result.thought);
+      return true;
+    };
+
+    /** Deu certo sem ritual: a crença enfraquece ou se aposenta. */
+    const noteSuperstitionContradiction = (defId: string) => {
+      const active = activeSuperstition(supersticaoSave);
+      if (!active || active.def.id !== defId) return;
+      const result = contradictSuperstition(supersticaoSave);
+      supersticaoSave = result.save;
+      saveSupersticaoSave(supersticaoSave);
+      if (result.thought) syncThought(result.thought);
+    };
+
     const fase2bInventory = () => [
       ...HIDDEN_ITEMS.filter((item) => collectedItems.has(item.id)).map(
         hiddenItemToInventoryItem,
@@ -598,6 +686,11 @@ export function WorldCanvas3D({
       if (pos) interactiveEffects.spawnSparkles(pos);
       playCollectSparkle(liveStateRef.current.audioEnabled);
       syncFase2bToHud(def.collectThought);
+      if (def.id === 'castanha-dourada') {
+        window.setTimeout(() => {
+          if (!isDisposed) noteSuperstitionEvent('castanha-coletada');
+        }, 4600);
+      }
     };
 
     const completeDrawing = (choice: DrawingChoice) => {
@@ -652,6 +745,15 @@ export function WorldCanvas3D({
         syncFase2bToHud(
           `Pesquisa pronta! Desenhei ${board.title} e montei o quadro com as pistas. 🔎🎨`,
         );
+        // Deu certo sem o ritual? A crença dele sente o golpe.
+        if (!greetedRobotForResearch) {
+          window.setTimeout(() => {
+            if (!isDisposed) {
+              noteSuperstitionContradiction('cumprimentar-o-robo');
+            }
+          }, 5200);
+        }
+        greetedRobotForResearch = false;
         return;
       }
       const node = buildDrawingNode(choice);
@@ -740,7 +842,12 @@ export function WorldCanvas3D({
       savePesquisaSave(pesquisaSave);
       researchSubject = subject;
       researchPhase = 'going';
+      greetedRobotForResearch = false;
       if (result.thought) syncThought(result.thought);
+      // Ritual dele antes de pesquisar, se a crença atual pedir.
+      window.setTimeout(() => {
+        if (!isDisposed) performSuperstitionRitual('antes-da-pesquisa');
+      }, 4600);
       return true;
     };
 
@@ -882,6 +989,12 @@ export function WorldCanvas3D({
           if (thought) recordLight('jazz', 'o cantinho do jazz');
           syncThought(thought);
         }
+        window.setTimeout(() => {
+          if (isDisposed) return;
+          if (!performSuperstitionRitual('jazz-comecou')) {
+            noteSuperstitionEvent('jazz-tocando');
+          }
+        }, 4600);
       } else {
         jazzPlayer.stop();
         if (autonomyEngine) {
@@ -955,6 +1068,14 @@ export function WorldCanvas3D({
           interactiveEffects.spawnSparkles(lanternPos);
         }
         noticeInteraction(hit.point, 'lantern');
+        if (turnedOn && liveStateRef.current.circadianPhase === 'night') {
+          window.setTimeout(() => {
+            if (isDisposed) return;
+            if (!performSuperstitionRitual('lanterna-acesa')) {
+              noteSuperstitionEvent('lanterna-noite');
+            }
+          }, 4600);
+        }
         return;
       }
       if (hit.name === 'QuadroDeDescobertas') {
@@ -989,6 +1110,9 @@ export function WorldCanvas3D({
           if (thought) recordLight('robot', 'o Robô da Clareira');
           syncThought(thought);
         }
+        window.setTimeout(() => {
+          if (!isDisposed) noteSuperstitionEvent('robo-amizade');
+        }, 4600);
         return;
       }
       if (hit.name === 'TerrenoFloresta') {
@@ -1189,6 +1313,23 @@ export function WorldCanvas3D({
         !(prevCocoTargetId === 'robo-companheiro' && prevCocoBehavior === 'observing')
       ) {
         playRobotRepertoire();
+        window.setTimeout(() => {
+          if (!isDisposed) noteSuperstitionEvent('robo-amizade');
+        }, 4600);
+      }
+      // Chegou na ponte à noite: ritual dos vagalumes ou crença nascendo.
+      if (
+        cocoPose.currentTargetId === 'ponte-riacho' &&
+        cocoPose.behaviorState === 'observing' &&
+        !(prevCocoTargetId === 'ponte-riacho' && prevCocoBehavior === 'observing') &&
+        phase === 'night'
+      ) {
+        window.setTimeout(() => {
+          if (isDisposed) return;
+          if (!performSuperstitionRitual('chegou-na-ponte-noite')) {
+            noteSuperstitionEvent('ponte-noite');
+          }
+        }, 1200);
       }
       // Investigou o lugar apontado: marcador se despede depois da cena.
       if (
@@ -1210,6 +1351,9 @@ export function WorldCanvas3D({
           // Anoiteceu: pensamento quieto de boas-vindas à noite.
           lastNightThoughtAtMs = performance.now();
           syncThought(nightThoughtForRound(nightThoughtRound++));
+          window.setTimeout(() => {
+            if (!isDisposed) performSuperstitionRitual('anoiteceu');
+          }, 4600);
         }
       }
       if (robotMixer) {
@@ -1661,6 +1805,9 @@ export function WorldCanvas3D({
             recordLight('robot', 'o Robô da Clareira');
             syncThought(thought);
           }
+          window.setTimeout(() => {
+            if (!isDisposed) noteSuperstitionEvent('robo-amizade');
+          }, 4600);
           return thought;
         },
         robotScreenPos: () => ({
@@ -1681,6 +1828,13 @@ export function WorldCanvas3D({
           boards: pesquisaSave.boards.length,
           lastBoard: pesquisaSave.boards[pesquisaSave.boards.length - 1] ?? null,
         }),
+        superstitionState: () => ({
+          save: supersticaoSave,
+          active: activeSuperstition(supersticaoSave)?.def.id ?? null,
+        }),
+        triggerSuperstitionEvent: (event: SuperstitionEvent) =>
+          noteSuperstitionEvent(event),
+        performSuperstitionRitual,
         collectedItems: () => [...collectedItems],
         hiddenItemScreenPos: (itemId: string) => {
           const pos = hiddenItems.getWorldPosition(itemId, new THREE.Vector3());
