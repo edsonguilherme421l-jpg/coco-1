@@ -13,6 +13,7 @@ import { buildDiscoveryBoard } from './builders/buildDiscoveryBoard';
 import { buildNature } from './builders/buildNature';
 import { buildJazzCorner, JAZZ_CORNER_POSITION } from './builders/buildJazzCorner';
 import { buildDrawingTable } from './builders/buildDrawingTable';
+import { buildSeedBed } from './builders/buildSeedBed';
 import { buildHiddenItems } from './builders/buildHiddenItems';
 import {
   HIDDEN_ITEMS,
@@ -61,6 +62,20 @@ import {
   type SuperstitionEvent,
   type SuperstitionRitualMoment,
 } from '../personagem/vida/cocoSupersticao';
+import {
+  buildGerminationDiaryEntry,
+  buildGerminationNode,
+  canPlant,
+  careForPlant,
+  harvestPlant,
+  loadGerminacaoSave,
+  noteStageAdvance,
+  plantSeed,
+  plantState,
+  saveGerminacaoSave,
+  stageLabel,
+  type GerminacaoSave,
+} from '../personagem/vida/cocoGerminacao';
 import { CocoSketch } from '../interface/components/CocoSketch';
 import { INITIAL_INVENTORY_ITEMS, MAX_INVENTORY_SLOTS } from '../personagem/cocoData';
 import { buildCocoPlaceholder, type CocoCharacterSystem } from './builders/buildCocoPlaceholder';
@@ -282,6 +297,7 @@ export function WorldCanvas3D({
       if (jazzCorner.isPlaying()) jazzCorner.toggle();
     });
     const drawingTable = buildDrawingTable(materials);
+    const seedBed = buildSeedBed(materials);
     const hiddenItems = buildHiddenItems(materials);
     const coco = buildCocoPlaceholder();
     cocoSystemRef.current = coco;
@@ -312,6 +328,7 @@ export function WorldCanvas3D({
       nature.group,
       jazzCorner.group,
       drawingTable.group,
+      seedBed.group,
       hiddenItems.group,
       coco.group,
       extrasGroup,
@@ -425,6 +442,7 @@ export function WorldCanvas3D({
       terrainAndRiver.riverMesh,
       jazzCorner.group,
       drawingTable.group,
+      seedBed.group,
       hiddenItems.group,
       terrainAndRiver.group,
     ];
@@ -456,6 +474,7 @@ export function WorldCanvas3D({
             cursor.name === 'RiachoPoligonal' ||
             cursor.name === 'CantinhoDoJazz' ||
             cursor.name === 'MesaDeDesenho' ||
+            cursor.name === 'CanteirinhoDoCoco' ||
             cursor.name.startsWith('ItemEscondido:') ||
             cursor.name === 'TerrenoFloresta' ||
             cursor.name === 'LanternaDaCabana'
@@ -643,6 +662,147 @@ export function WorldCanvas3D({
       const result = contradictSuperstition(supersticaoSave);
       supersticaoSave = result.save;
       saveSupersticaoSave(supersticaoSave);
+      if (result.thought) syncThought(result.thought);
+    };
+
+    // --- Germinação: canteirinho calmo de vida própria ---
+    let germinacaoSave: GerminacaoSave = loadGerminacaoSave();
+    let nextGardenVisitAtMs = performance.now() + 35000;
+    let wasGardenVisit = false;
+    let gardenVisualAccumulator = 0;
+
+    const syncSeedBedVisual = () => {
+      const state = plantState(germinacaoSave);
+      if (!state) {
+        seedBed.setPlant(null, '#e8b84b', 0);
+        return;
+      }
+      seedBed.setPlant(state.stage, state.def.bloomColor, state.progress);
+    };
+    syncSeedBedVisual();
+
+    /**
+     * Ele chegou no canteirinho (sozinho ou pelo convite do toque):
+     * colhe se tá pronta, planta se a terra tá livre, senão rega e
+     * observa. Cuidar ajuda um pouquinho; não cuidar não prejudica.
+     */
+    const performGardenCare = () => {
+      const state = plantState(germinacaoSave);
+      const bedPos = seedBed.getWorldPosition(new THREE.Vector3());
+      if (state?.readyToHarvest) {
+        const result = harvestPlant(germinacaoSave);
+        if (!result.harvested) return;
+        germinacaoSave = result.save;
+        saveGerminacaoSave(germinacaoSave);
+        syncSeedBedVisual();
+        const { def } = result.harvested;
+        if (memoryRepoFor2b) {
+          memoryRepoFor2b.addDiaryEntry?.(
+            buildGerminationDiaryEntry(def, germinacaoSave.cyclesPlanted, 'colheu'),
+          );
+        }
+        cocoMind.createResearchNote({
+          title: `Colheita do canteirinho: ${def.name}`,
+          mainQuestion: 'O que a espera ensinou pra próxima semente?',
+          topic: `germinacao-${def.id}`,
+          curiosityReason: 'Cuidei da plantinha até ela ficar pronta, no tempo dela.',
+          status: 'concluida',
+          targetId: null,
+          observations: [`Colhi ${def.harvestLabel} depois de esperar a planta crescer por etapas.`],
+          knownFacts: ['Semente, broto, muda, flor e colheita: cada etapa no seu tempo.'],
+          openGaps: ['Qual semente planto depois que a terra descansar?'],
+          suggestedBy: 'coco',
+          hypothesisOrigin: 'coco_observacao',
+          evidenceSource: 'observacao_direta',
+        });
+        interactiveEffects.spawnPetals(bedPos);
+        interactiveEffects.spawnSparkles(bedPos);
+        playCollectSparkle(liveStateRef.current.audioEnabled);
+        recordLight('plant', `a colheita do ${def.name}`);
+        syncThought(result.harvested.thought);
+        nextGardenVisitAtMs = performance.now() + 150000;
+        return;
+      }
+      if (!state) {
+        if (!canPlant(germinacaoSave)) {
+          syncThought('A terra do canteirinho tá descansando depois da colheita. Daqui a pouco planto outra sementinha. 🌱');
+          return;
+        }
+        const result = plantSeed(germinacaoSave);
+        if (!result.planted) return;
+        germinacaoSave = result.save;
+        saveGerminacaoSave(germinacaoSave);
+        syncSeedBedVisual();
+        const { def } = result.planted;
+        if (memoryRepoFor2b) {
+          memoryRepoFor2b.addNode(
+            buildGerminationNode(def, germinacaoSave.cyclesPlanted),
+          );
+          memoryRepoFor2b.addDiaryEntry?.(
+            buildGerminationDiaryEntry(def, germinacaoSave.cyclesPlanted, 'plantou'),
+          );
+        }
+        cocoMind.createResearchNote({
+          title: `Meu canteirinho: ${def.name}`,
+          mainQuestion: 'Quanto tempo até brotar, florir e dar pra colher?',
+          topic: `germinacao-${def.id}`,
+          curiosityReason: 'Plantei uma semente e quero acompanhar cada etapa dela.',
+          status: 'em_estudo',
+          targetId: null,
+          observations: ['Semente plantada no canteirinho da clareira oeste, terra regada sem encharcar.'],
+          hypotheses: ['Regar de vez em quando e esperar com calma faz ela crescer forte.'],
+          openGaps: ['Quando aparece o primeiro brotinho?'],
+          suggestedBy: 'coco',
+          hypothesisOrigin: 'coco_observacao',
+          evidenceSource: 'observacao_direta',
+        });
+        seedBed.triggerWatering();
+        playWaterDrop(liveStateRef.current.audioEnabled);
+        interactiveEffects.spawnSparkles(bedPos);
+        recordLight('plant', `a semente de ${def.name}`);
+        syncThought(result.planted.thought);
+        nextGardenVisitAtMs = performance.now() + 110000;
+        return;
+      }
+      // Planta crescendo: nota etapa nova (se mudou) e rega com calma.
+      const advance = noteStageAdvance(germinacaoSave);
+      germinacaoSave = advance.save;
+      const care = careForPlant(germinacaoSave);
+      germinacaoSave = care.save;
+      saveGerminacaoSave(germinacaoSave);
+      syncSeedBedVisual();
+      seedBed.triggerWatering();
+      playWaterDrop(liveStateRef.current.audioEnabled);
+      if (advance.advanced) {
+        interactiveEffects.spawnSparkles(bedPos);
+      }
+      recordLight('plant', `o ${state.def.name} do canteirinho`);
+      syncThought(
+        advance.advanced?.thought ??
+          care.thought ??
+          `Só espiando meu ${state.def.name}: ${stageLabel(state.stage)}. Cresce no tempo dela, sem pressa. 🌱`,
+      );
+      nextGardenVisitAtMs = performance.now() + 110000;
+    };
+
+    /** Toque do jogador no canteiro/planta: convida ele a cuidar. */
+    const tapSeedBed = () => {
+      if (!autonomyEngine) return;
+      const snap = autonomyEngine.getSnapshot();
+      if (
+        snap.currentTargetId === 'canteirinho-do-coco' &&
+        snap.behaviorState === 'observing'
+      ) {
+        performGardenCare();
+        return;
+      }
+      const state = plantState(germinacaoSave);
+      const result = autonomyEngine.inviteVisitSeedBed(
+        'Tô cuidando da minha plantinha! Ela gosta de calma. 🌱',
+        state
+          ? `Você viu minha plantinha? Vou lá cuidar do ${state.def.name}. 🌱`
+          : 'Vou lá ver o canteirinho! 🌱',
+      );
       if (result.thought) syncThought(result.thought);
     };
 
@@ -1099,6 +1259,10 @@ export function WorldCanvas3D({
         tapDrawingTable();
         return;
       }
+      if (hit.name === 'CanteirinhoDoCoco') {
+        tapSeedBed();
+        return;
+      }
       if (hit.name.startsWith('ItemEscondido:')) {
         tapHiddenItem(hit.name.slice('ItemEscondido:'.length));
         return;
@@ -1386,6 +1550,47 @@ export function WorldCanvas3D({
         startDrawingSession();
       }
       wasDrawingVisit = isDrawingNow;
+      // Germinação no loop: chegou no canteiro, cuida uma vez por visita.
+      seedBed.update(simElapsed);
+      gardenVisualAccumulator += realDelta;
+      if (gardenVisualAccumulator >= 5) {
+        gardenVisualAccumulator = 0;
+        syncSeedBedVisual();
+      }
+      const isGardenNow =
+        cocoPose.currentTargetId === 'canteirinho-do-coco' &&
+        cocoPose.behaviorState === 'observing';
+      if (isGardenNow && !wasGardenVisit && !paused) {
+        performGardenCare();
+      }
+      wasGardenVisit = isGardenNow;
+      // Vida própria: de tempos em tempos ele mesmo decide cuidar,
+      // sem atropelar pesquisa/desenho e sem virar obrigação.
+      if (
+        !paused &&
+        researchPhase === 'idle' &&
+        performance.now() >= nextGardenVisitAtMs &&
+        (cocoPose.behaviorState === 'observing' ||
+          cocoPose.behaviorState === 'exploring') &&
+        cocoPose.currentTargetId !== 'mesa-de-desenho' &&
+        cocoPose.currentTargetId !== 'canteirinho-do-coco'
+      ) {
+        const gardenState = plantState(germinacaoSave);
+        const invited = autonomyEngine?.inviteVisitSeedBed(
+          'Tô cuidando da minha plantinha! Ela gosta de calma. 🌱',
+          gardenState
+            ? gardenState.readyToHarvest
+              ? 'Minha plantinha tá pronta! Vou colher. 🌻'
+              : `Deixa eu ver como tá meu ${gardenState.def.name}... 🌱`
+            : 'Acho que vou plantar uma sementinha no canteirinho. 🌱',
+        );
+        if (invited?.accepted) {
+          if (invited.thought) syncThought(invited.thought);
+          nextGardenVisitAtMs = performance.now() + 110000;
+        } else {
+          nextGardenVisitAtMs = performance.now() + 30000;
+        }
+      }
       // Ciclo de pesquisa aleatória no loop.
       if (!paused && autonomyEngine) {
         const nowMs = performance.now();
@@ -1394,7 +1599,8 @@ export function WorldCanvas3D({
           nowMs >= nextResearchAtMs &&
           (cocoPose.behaviorState === 'observing' ||
             cocoPose.behaviorState === 'exploring') &&
-          cocoPose.currentTargetId !== 'mesa-de-desenho'
+          cocoPose.currentTargetId !== 'mesa-de-desenho' &&
+          cocoPose.currentTargetId !== 'canteirinho-do-coco'
         ) {
           startRandomResearch();
         } else if (
@@ -1835,6 +2041,36 @@ export function WorldCanvas3D({
         triggerSuperstitionEvent: (event: SuperstitionEvent) =>
           noteSuperstitionEvent(event),
         performSuperstitionRitual,
+        gardenState: () => ({
+          save: germinacaoSave,
+          plant: plantState(germinacaoSave),
+          canPlant: canPlant(germinacaoSave),
+        }),
+        tapSeedBed,
+        performGardenCare,
+        gardenScreenPos: () => {
+          const pos = seedBed.getWorldPosition(new THREE.Vector3());
+          return { ...project(pos.x, pos.y, pos.z), world: pos.toArray() };
+        },
+        // Só em dev, pra captura honesta das etapas: adianta o relógio
+        // do plantio e a etapa muda pela lógica real do jogo.
+        gardenTestSetGrowthMinutes: (minutes: number) => {
+          if (!germinacaoSave.cycle) return false;
+          const boost = germinacaoSave.cycle.careBoostMinutes;
+          germinacaoSave = {
+            ...germinacaoSave,
+            cycle: {
+              ...germinacaoSave.cycle,
+              plantedAtIso: new Date(
+                Date.now() - Math.max(0, minutes - boost) * 60000,
+              ).toISOString(),
+              lastCareAtIso: null,
+            },
+          };
+          saveGerminacaoSave(germinacaoSave);
+          syncSeedBedVisual();
+          return plantState(germinacaoSave)?.stage ?? null;
+        },
         collectedItems: () => [...collectedItems],
         hiddenItemScreenPos: (itemId: string) => {
           const pos = hiddenItems.getWorldPosition(itemId, new THREE.Vector3());
@@ -1879,6 +2115,7 @@ export function WorldCanvas3D({
       jazzPlayer.dispose();
       jazzCorner.dispose();
       drawingTable.dispose();
+      seedBed.dispose();
       hiddenItems.dispose();
       interactiveEffects.dispose();
       controllerRef.current = null;

@@ -149,6 +149,9 @@ export class CocoAutonomyEngine {
 
   // Interativos Fase 2B: mesa de desenho e noite de verdade.
   private lastDrawingInviteAtSec = -100;
+
+  // Germinação: convite pra cuidar do canteirinho (sem obrigação).
+  private lastGardenInviteAtSec = -100;
   private nightMode = false;
 
   constructor(options: CocoAutonomyEngineOptions) {
@@ -567,6 +570,72 @@ export class CocoAutonomyEngine {
       accepted: true,
       thought: 'Desenhar? Adoro! Tô indo pra mesa. 🎨',
     };
+  }
+
+  /**
+   * Jogador tocou no canteirinho (ou ele mesmo decidiu cuidar):
+   * convite pra ir regar/observar a plantinha. Convite, não ordem —
+   * já cuidando, só avisa que tá no meio do cuidado. A planta cresce
+   * com o tempo de qualquer jeito; cuidar nunca vira obrigação.
+   */
+  public inviteVisitSeedBed(
+    alreadyThereThought = 'Tô cuidando da minha plantinha! Ela gosta de calma. 🌱',
+    goingThought = 'Vou ver minha plantinha no canteirinho! 🌱',
+  ): { accepted: boolean; thought: string | null } {
+    if (this.elapsedSec - this.lastGardenInviteAtSec < 6) {
+      return { accepted: false, thought: null };
+    }
+    this.lastGardenInviteAtSec = this.elapsedSec;
+
+    const bedTarget = this.navMap.interestTargets.find(
+      (t) => t.id === 'canteirinho-do-coco',
+    );
+    if (!bedTarget) return { accepted: false, thought: null };
+
+    if (
+      this.currentTarget?.id === 'canteirinho-do-coco' &&
+      this.behaviorState === 'observing'
+    ) {
+      return { accepted: true, thought: alreadyThereThought };
+    }
+    const dist = Math.hypot(
+      bedTarget.standPoint.x - this.x,
+      bedTarget.standPoint.z - this.z,
+    );
+    if (dist <= 1.1) {
+      this.behaviorState = 'observing';
+      this.stateTimer = 0;
+      this.stateDuration = 8 + this.rng() * 2;
+      this.speedNormalized = 0;
+      this.currentTarget = bedTarget;
+      this.currentRoute = [];
+      this.lookAtWorldPoint = { ...bedTarget.lookAtPoint };
+      this.currentActionText = bedTarget.observeActionText;
+      this.emitEvent('state_changed');
+      return { accepted: true, thought: alreadyThereThought };
+    }
+
+    const route = this.navMap.buildRoute(
+      { x: this.x, z: this.z },
+      bedTarget.standPoint,
+    );
+    if (route.length === 0) {
+      return {
+        accepted: false,
+        thought: 'Agora não consigo chegar no canteirinho... daqui a pouco eu passo lá.',
+      };
+    }
+    this.currentTarget = bedTarget;
+    this.currentRoute = route;
+    this.routeIndex = 0;
+    this.behaviorState = 'approaching_interest';
+    this.stateTimer = 0;
+    this.resumingPreviousDestination = false;
+    this.recoveryAttemptsForLeg = 0;
+    this.currentActionText = bedTarget.approachActionText;
+    this.resetAntiStuckCounters();
+    this.emitEvent('state_changed');
+    return { accepted: true, thought: goingThought };
   }
 
   /**

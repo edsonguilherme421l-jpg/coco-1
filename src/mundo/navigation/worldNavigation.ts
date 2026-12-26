@@ -308,6 +308,8 @@ export class WorldNavigationMap {
       { id: 'cantinho-do-jazz', kind: 'prop', x: -4.6, z: 3.8, radius: 0.4 },
       // Tronco-mesa de desenho perto do quadro (Fase 2B)
       { id: 'mesa-de-desenho', kind: 'prop', x: -4.9, z: 0.7, radius: 0.36 },
+      // Canteirinho de germinação na clareira oeste
+      { id: 'canteirinho-do-coco', kind: 'prop', x: -6.4, z: 2.2, radius: 0.5 },
     ];
 
     if (natureLayout) {
@@ -460,6 +462,22 @@ export class WorldNavigationMap {
         observeActionText: 'Desenhando na mesa de desenho',
         approachActionText: 'Indo desenhar na mesa perto do quadro',
         thoughtHint: 'Vou desenhar o que eu descobri e assinar com a patinha. 🎨',
+        weight: 1.15,
+      },
+      {
+        id: 'canteirinho-do-coco',
+        label: 'Canteirinho do Coco',
+        zoneLabel: 'Clareira Oeste • Canteirinho',
+        category: 'flora',
+        standPoint: this.findNearestWalkableSpot(
+          { x: -5.45, z: 2.2 },
+          { x: -6.4, z: 2.2 },
+        ),
+        lookAtPoint: { x: -6.4, z: 2.2 },
+        arrivalRadius: 0.45,
+        observeActionText: 'Cuidando da plantinha do canteirinho',
+        approachActionText: 'Indo ver como tá a plantinha do canteirinho',
+        thoughtHint: 'Minha plantinha cresce no tempo dela. Eu só rego e observo. 🌱',
         weight: 1.15,
       },
       {
