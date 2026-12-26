@@ -61,11 +61,22 @@ export interface OpenRouterReasonOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * Allowlist de modelos: só os gratuitos capazes já usados na rota.
+ * Modelo pedido pelo cliente (ou posto no env) fora da lista é ignorado e
+ * cai no padrão gratuito — ninguém gasta a chave do servidor em modelo pago.
+ */
+export const OPENROUTER_ALLOWED_MODELS: ReadonlySet<string> = new Set([
+  DEFAULT_OPENROUTER_MODEL,
+  ...OPENROUTER_FREE_MODEL_ROUTE,
+]);
+
 export function resolveOpenRouterModel(overrideModel?: string): string {
   const fromOverride = typeof overrideModel === 'string' ? overrideModel.trim() : '';
-  if (fromOverride) return fromOverride;
+  if (fromOverride && OPENROUTER_ALLOWED_MODELS.has(fromOverride)) return fromOverride;
   const fromEnv = (process.env.OPENROUTER_MODEL ?? '').trim();
-  return fromEnv || DEFAULT_OPENROUTER_MODEL;
+  if (fromEnv && OPENROUTER_ALLOWED_MODELS.has(fromEnv)) return fromEnv;
+  return DEFAULT_OPENROUTER_MODEL;
 }
 
 export function isOpenRouterServerConfigured(apiKeyOverride?: string): boolean {

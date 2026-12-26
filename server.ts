@@ -10,6 +10,13 @@ import {
   reasonCocoWithOpenRouter,
 } from './server/openrouterReasoner.ts';
 import { createCocoReasonOrchestrator } from './server/providerOrchestrator.ts';
+import {
+  authorizeReasonRequest,
+  createRateLimiter,
+  resolveReasonAuthConfig,
+  validateCompactedPayload,
+  type ReasonAuthResult,
+} from './server/reasonSecurity.ts';
 import type { CompactedReasoningPayload } from './src/personagem/cognitive/geminiPayload.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,48 +25,72 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const RATE_WINDOW_MS = 60_000;
-const RATE_MAX_REQUESTS = 40;
-const requestTimestampsByIp = new Map<string, number[]>();
+// Limite por IP (antes da autenticação, segura enxurrada) e por identidade
+// autenticada (depois, protege a cota mesmo com IP rotativo).
+const ipRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 40 });
+const identityRateLimiter = createRateLimiter({ windowMs: 60_000, maxRequests: 30 });
 const reasonCocoWithCascade = createCocoReasonOrchestrator();
 
-function isRateLimited(ip: string): boolean {
-  const now = Date.now();
-  const prev = requestTimestampsByIp.get(ip) ?? [];
-  const recent = prev.filter((ts) => now - ts < RATE_WINDOW_MS);
-  if (recent.length >= RATE_MAX_REQUESTS) {
-    requestTimestampsByIp.set(ip, recent);
-    return true;
-  }
-  recent.push(now);
-  requestTimestampsByIp.set(ip, recent);
-  if (requestTimestampsByIp.size > 500) {
-    for (const [key, list] of requestTimestampsByIp.entries()) {
-      if (list.every((ts) => now - ts >= RATE_WINDOW_MS)) {
-        requestTimestampsByIp.delete(key);
-      }
-    }
-  }
-  return false;
+function sendRateLimited(res: Response): void {
+  res.setHeader('Retry-After', '60');
+  res.status(429).json({
+    ok: false,
+    errorCode: 'RATE_LIMITED',
+    message: 'Too many reasoning requests. Try again shortly.',
+  });
 }
 
-function isValidCompactedPayload(body: unknown): body is CompactedReasoningPayload {
-  if (!body || typeof body !== 'object') return false;
-  const b = body as Record<string, unknown>;
-  if (typeof b.cycleNumber !== 'number' || !Number.isFinite(b.cycleNumber)) return false;
-  if (b.cycleKind !== 'light' && b.cycleKind !== 'deep' && b.cycleKind !== 'reactive') {
-    return false;
-  }
-  if (!b.personality || typeof b.personality !== 'object') return false;
-  if (!b.emotional || typeof b.emotional !== 'object') return false;
-  return true;
-}
+type GuardResult =
+  | { ok: true; payload: CompactedReasoningPayload }
+  | { ok: false };
 
-function sanitizeOptionalOpenRouterModel(raw: unknown): string | undefined {
-  if (typeof raw !== 'string') return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  return /^[a-zA-Z0-9._/-]{3,80}$/.test(trimmed) ? trimmed : undefined;
+/**
+ * Porta única dos endpoints de raciocínio: limite por IP -> autenticação
+ * (sessão Supabase / segredo de servidor / local de desenvolvimento) ->
+ * limite por identidade -> validação do payload. Nada chega ao provedor
+ * de IA sem passar por aqui.
+ */
+async function guardReasonRequest(req: Request, res: Response): Promise<GuardResult> {
+  const clientIp = req.ip || req.socket.remoteAddress || 'local';
+  if (ipRateLimiter.isLimited(clientIp)) {
+    sendRateLimited(res);
+    return { ok: false };
+  }
+
+  const auth: ReasonAuthResult = await authorizeReasonRequest(
+    {
+      authorization: req.header('authorization'),
+      sharedSecretHeader: req.header('x-coco-reason-secret'),
+      remoteAddress: req.socket.remoteAddress,
+    },
+    resolveReasonAuthConfig(),
+  );
+  if (!auth.ok) {
+    res.status(auth.status).json({
+      ok: false,
+      errorCode: auth.errorCode,
+      message: auth.message,
+    });
+    return { ok: false };
+  }
+
+  const identityKey = auth.userId ? `user:${auth.userId}` : `${auth.via}:${clientIp}`;
+  if (identityRateLimiter.isLimited(identityKey)) {
+    sendRateLimited(res);
+    return { ok: false };
+  }
+
+  const validation = validateCompactedPayload(req.body);
+  if (!validation.ok) {
+    res.status(400).json({
+      ok: false,
+      errorCode: 'INVALID_PAYLOAD',
+      message: 'Invalid cognitive reasoning payload.',
+    });
+    return { ok: false };
+  }
+
+  return { ok: true, payload: validation.payload };
 }
 
 async function startServer(): Promise<void> {
@@ -73,6 +104,12 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/coco/health', (_req: Request, res: Response) => {
+    // Em produção, só confirma que está no ar: quais provedores/modelo
+    // estão configurados é detalhe interno.
+    if (IS_PROD) {
+      res.json({ ok: true });
+      return;
+    }
     res.json({
       ok: true,
       geminiConfigured: isGeminiServerConfigured(),
@@ -82,26 +119,10 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/coco/reason', async (req: Request, res: Response) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'local';
-    if (isRateLimited(clientIp)) {
-      res.status(429).json({
-        ok: false,
-        errorCode: 'RATE_LIMITED',
-        message: 'Too many reasoning requests. Try again shortly.',
-      });
-      return;
-    }
+    const guard = await guardReasonRequest(req, res);
+    if (!guard.ok) return;
 
-    if (!isValidCompactedPayload(req.body)) {
-      res.status(400).json({
-        ok: false,
-        errorCode: 'INVALID_PAYLOAD',
-        message: 'Invalid cognitive reasoning payload.',
-      });
-      return;
-    }
-
-    const result = await reasonCocoWithCascade(req.body);
+    const result = await reasonCocoWithCascade(guard.payload);
     if (!result.ok) {
       res.status(result.status).json({
         ok: false,
@@ -127,31 +148,12 @@ async function startServer(): Promise<void> {
   });
 
   app.post('/api/coco/reason/openrouter', async (req: Request, res: Response) => {
-    const clientIp = req.ip || req.socket.remoteAddress || 'local';
-    if (isRateLimited(clientIp)) {
-      res.status(429).json({
-        ok: false,
-        errorCode: 'RATE_LIMITED',
-        message: 'Too many reasoning requests. Try again shortly.',
-      });
-      return;
-    }
+    const guard = await guardReasonRequest(req, res);
+    if (!guard.ok) return;
 
-    if (!isValidCompactedPayload(req.body)) {
-      res.status(400).json({
-        ok: false,
-        errorCode: 'INVALID_PAYLOAD',
-        message: 'Invalid cognitive reasoning payload.',
-      });
-      return;
-    }
-
-    const requestedModel = sanitizeOptionalOpenRouterModel(
-      (req.body as { model?: unknown }).model,
-    );
-    const result = await reasonCocoWithOpenRouter(req.body, {
-      model: requestedModel,
-    });
+    // O cliente não escolhe modelo: campo `model` do corpo é descartado na
+    // validação e o servidor usa só a allowlist de modelos gratuitos.
+    const result = await reasonCocoWithOpenRouter(guard.payload);
     if (!result.ok) {
       res.status(result.status).json({
         ok: false,

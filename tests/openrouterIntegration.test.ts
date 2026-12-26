@@ -86,21 +86,33 @@ function buildSampleRequest(mind: CocoMind, repo: InMemoryGraphRepository): Cent
 async function main(): Promise<void> {
   console.log('\n=== OpenRouter Integration & Multi-Provider Fallback Tests ===\n');
 
-  await test('resolveOpenRouterModel inicia em openrouter/free e permite override seguro', () => {
+  await test('resolveOpenRouterModel só aceita a allowlist de modelos gratuitos', () => {
     const prevModel = process.env.OPENROUTER_MODEL;
     delete process.env.OPENROUTER_MODEL;
     try {
       assertEq(resolveOpenRouterModel(), DEFAULT_OPENROUTER_MODEL, 'padrão deve ser openrouter/free');
-      process.env.OPENROUTER_MODEL = 'meta-llama/llama-3.3-70b-instruct:free';
+      process.env.OPENROUTER_MODEL = 'google/gemma-4-31b-it:free';
       assertEq(
         resolveOpenRouterModel(),
-        'meta-llama/llama-3.3-70b-instruct:free',
-        'respeita OPENROUTER_MODEL quando definido',
+        'google/gemma-4-31b-it:free',
+        'respeita OPENROUTER_MODEL dentro da allowlist gratuita',
+      );
+      process.env.OPENROUTER_MODEL = 'openai/gpt-5';
+      assertEq(
+        resolveOpenRouterModel(),
+        DEFAULT_OPENROUTER_MODEL,
+        'modelo pago no env é ignorado e cai no padrão gratuito',
+      );
+      delete process.env.OPENROUTER_MODEL;
+      assertEq(
+        resolveOpenRouterModel('anthropic/claude-opus-4'),
+        DEFAULT_OPENROUTER_MODEL,
+        'modelo caro pedido pelo cliente é ignorado',
       );
       assertEq(
-        resolveOpenRouterModel('google/gemma-3-27b-it:free'),
-        'google/gemma-3-27b-it:free',
-        'permite override explícito para modelos específicos futuros',
+        resolveOpenRouterModel('google/gemma-4-31b-it:free'),
+        'google/gemma-4-31b-it:free',
+        'modelo gratuito da allowlist continua aceito',
       );
     } finally {
       if (prevModel !== undefined) process.env.OPENROUTER_MODEL = prevModel;
