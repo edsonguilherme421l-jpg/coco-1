@@ -7,15 +7,22 @@ import {
   type CocoCentralIntelligencePort,
 } from './ports';
 import type { CentralReasoningRequest, CentralReasoningResponse } from './types';
+import { getReasonAuthHeaders } from '../../servicos/reasonAuthHeaders';
 
 export interface OpenRouterIntelligenceAdapterOptions {
   endpoint?: string;
+  /**
+   * @deprecated O cliente não escolhe mais o modelo: o servidor usa só a
+   * allowlist de modelos gratuitos. Mantido pra não quebrar chamadas antigas.
+   */
   model?: string;
   timeoutMs?: number;
   minExternalIntervalMs?: number;
   urgentBypassMinIntervalMs?: number;
   backoffOnFailureMs?: number;
   fetchImpl?: typeof fetch;
+  /** Cabeçalho de sessão pros endpoints de raciocínio (padrão: sessão Supabase). */
+  getAuthHeaders?: () => Promise<Record<string, string>>;
   now?: () => number;
   fallbackPort?: CocoCentralIntelligencePort;
   isOnline?: () => boolean;
@@ -40,12 +47,12 @@ export class OpenRouterIntelligenceAdapter implements CocoCentralIntelligencePor
   public readonly modelLabel: string;
 
   private readonly endpoint: string;
-  private readonly requestedModel?: string;
   private readonly timeoutMs: number;
   private readonly minExternalIntervalMs: number;
   private readonly urgentBypassMinIntervalMs: number;
   private readonly backoffOnFailureMs: number;
   private readonly fetchImpl: typeof fetch;
+  private readonly getAuthHeaders: () => Promise<Record<string, string>>;
   private readonly now: () => number;
   private readonly fallbackPort: CocoCentralIntelligencePort;
   private readonly isOnline: () => boolean;
@@ -60,8 +67,8 @@ export class OpenRouterIntelligenceAdapter implements CocoCentralIntelligencePor
 
   constructor(options: OpenRouterIntelligenceAdapterOptions = {}) {
     this.endpoint = options.endpoint ?? '/api/coco/reason/openrouter';
-    this.requestedModel = options.model?.trim() || undefined;
-    this.modelLabel = this.requestedModel ?? 'openrouter/free';
+    void options.model;
+    this.modelLabel = 'openrouter/free';
     this.activeModel = this.modelLabel;
     this.timeoutMs = Math.max(1000, options.timeoutMs ?? 24000);
     this.minExternalIntervalMs = Math.max(0, options.minExternalIntervalMs ?? 7000);
@@ -70,6 +77,7 @@ export class OpenRouterIntelligenceAdapter implements CocoCentralIntelligencePor
     this.fetchImpl =
       options.fetchImpl ??
       ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+    this.getAuthHeaders = options.getAuthHeaders ?? (() => getReasonAuthHeaders());
     this.now = options.now ?? (() => Date.now());
     this.fallbackPort = options.fallbackPort ?? new LocalRuleBasedIntelligence();
     this.isOnline =
@@ -121,9 +129,7 @@ export class OpenRouterIntelligenceAdapter implements CocoCentralIntelligencePor
 
     this.lastExternalAttemptAtMs = currentNow;
     const compacted = compactReasoningRequestForAI(request);
-    const bodyPayload = this.requestedModel
-      ? { ...compacted, model: this.requestedModel }
-      : compacted;
+    const bodyPayload = compacted;
 
     const controller = new AbortController();
     const timer = setTimeout(() => {
@@ -131,10 +137,12 @@ export class OpenRouterIntelligenceAdapter implements CocoCentralIntelligencePor
     }, this.timeoutMs);
 
     try {
+      const authHeaders = await this.getAuthHeaders().catch(() => ({}));
       const res = await this.fetchImpl(this.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          ...authHeaders,
         },
         body: JSON.stringify(bodyPayload),
         signal: controller.signal,
